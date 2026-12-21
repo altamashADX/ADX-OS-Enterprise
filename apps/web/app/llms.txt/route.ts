@@ -68,6 +68,9 @@ export async function GET() {
       (ins) => `- [${ins.title}](${SITE_URL}/insights/${ins.slug}): ${ins.excerpt}`,
     ),
     "",
+    "## Technology Partner",
+    "- Website, SEO architecture & ADX OS workspace engineered by [ADXverse](https://adxverse.com/) (ADX Digital, Kolkata).",
+    "",
   ];
 
   return new NextResponse(lines.join("\n"), {

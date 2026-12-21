@@ -272,9 +272,29 @@ export function PublicFooter() {
 
         {/* Legal & System Bar */}
         <div className="flex flex-col items-start justify-between gap-4 pt-8 sm:flex-row sm:items-center">
-          <p className="pub-mono text-[11px] text-[#A7A59E]">
-            © 2026 {ADG_BUSINESS.legalName}. Kolkata, India.
-          </p>
+          <div className="flex flex-col gap-1.5 pub-mono text-[11px] text-[#A7A59E]">
+            <p>© 2026 {ADG_BUSINESS.legalName}. Kolkata, India.</p>
+            <p className="text-[#A7A59E]/85">
+              Engineered by{" "}
+              <a
+                href="https://adxverse.com/"
+                target="_blank"
+                rel="noopener"
+                className="text-[#EFEEE9] underline decoration-[#D4AF37]/50 underline-offset-2 transition-colors hover:text-[#D4AF37]"
+              >
+                ADXverse
+              </a>{" "}
+              · Powered by{" "}
+              <a
+                href="https://adxverse.com/businesses/adx-digital"
+                target="_blank"
+                rel="noopener"
+                className="text-[#EFEEE9]/90 transition-colors hover:text-[#D4AF37]"
+              >
+                ADX Digital
+              </a>
+            </p>
+          </div>
 
           <div className="flex flex-wrap items-center gap-5 pub-mono text-[11px] text-[#A7A59E]">
             <Link href="/privacy-policy" className="hover:text-[#EFEEE9]">
