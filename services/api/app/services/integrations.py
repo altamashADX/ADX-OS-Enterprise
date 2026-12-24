@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from html import escape
 
+import httpx
+
 from app.core.config import Settings
 
 
@@ -26,7 +28,9 @@ def inspect_integrations(settings: Settings) -> list[IntegrationAdapterState]:
     tally_configured = bool(settings.TALLY_ENDPOINT_URL)
     zoho_configured = bool(settings.ZOHO_CLIENT_ID)
     clickup_configured = bool(settings.CLICKUP_TEAM_ID)
-    whatsapp_configured = bool(settings.WHATSAPP_PHONE_NUMBER_ID)
+    whatsapp_configured = bool(
+        settings.WHATSAPP_PHONE_NUMBER_ID and settings.WHATSAPP_ACCESS_TOKEN
+    )
     s3_configured = bool(
         settings.STORAGE_S3_BUCKET
         and settings.STORAGE_S3_ENDPOINT
@@ -194,3 +198,59 @@ def render_tally_voucher_xml(
         "  </BODY>\n"
         "</ENVELOPE>\n"
     )
+
+
+class WhatsAppCloudService:
+    """Dispatches WhatsApp Business Cloud messages cleanly with honest unconfigured fallback."""
+
+    @staticmethod
+    async def send_text_message(
+        *,
+        settings: Settings,
+        recipient_phone: str,
+        message_text: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> dict[str, object]:
+        digits = "".join(ch for ch in recipient_phone if ch.isdigit())
+        if len(digits) < 8 or len(digits) > 15:
+            raise ValueError("Recipient phone number must contain 8 to 15 digits (including country code).")
+
+        if not (settings.WHATSAPP_PHONE_NUMBER_ID and settings.WHATSAPP_ACCESS_TOKEN):
+            return {
+                "dispatched": False,
+                "status": "logged_offline_not_configured",
+                "provider_message_id": None,
+                "detail": "WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN not configured; logged in CRM timeline only.",
+            }
+
+        url = f"https://graph.facebook.com/v20.0/{settings.WHATSAPP_PHONE_NUMBER_ID}/messages"
+        async with httpx.AsyncClient(timeout=10.0, transport=transport) as client:
+            resp = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {settings.WHATSAPP_ACCESS_TOKEN}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "messaging_product": "whatsapp",
+                    "to": digits,
+                    "type": "text",
+                    "text": {"preview_url": True, "body": message_text[:1024]},
+                },
+            )
+            if resp.status_code >= 200 and resp.status_code < 300:
+                payload = resp.json()
+                msgs = payload.get("messages") if isinstance(payload, dict) else None
+                msg_id = msgs[0].get("id") if isinstance(msgs, list) and msgs else None
+                return {
+                    "dispatched": True,
+                    "status": "sent",
+                    "provider_message_id": msg_id,
+                    "detail": "Delivered via Meta WhatsApp Business Cloud API.",
+                }
+            return {
+                "dispatched": False,
+                "status": f"provider_http_{resp.status_code}",
+                "provider_message_id": None,
+                "detail": f"WhatsApp Cloud returned HTTP {resp.status_code}. Logged cleanly in CRM.",
+            }

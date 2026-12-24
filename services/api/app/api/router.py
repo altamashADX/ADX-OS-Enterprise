@@ -13,6 +13,7 @@ from app.api.routes import (
     erp_operations,
     erp_platform,
     health,
+    platform_admin,
     public,
 )
 
@@ -28,3 +29,4 @@ api_router.include_router(erp_commercial.router)
 api_router.include_router(erp_operations.router)
 api_router.include_router(erp_finance_workforce.router)
 api_router.include_router(erp_platform.router)
+api_router.include_router(platform_admin.router)

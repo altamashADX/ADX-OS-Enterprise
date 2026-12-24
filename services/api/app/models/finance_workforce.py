@@ -151,6 +151,10 @@ class EmployeeProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "employment_type IN ('full_time', 'contract', 'site_crew')",
             name="workforce_employment_type_valid",
         ),
+        CheckConstraint(
+            "onboarding_status IN ('pending_activation', 'submitted', 'approved')",
+            name="workforce_onboarding_status_valid",
+        ),
         Index("ix_workforce_employees_org_active", "organisation_id", "is_active"),
     )
 
@@ -172,6 +176,12 @@ class EmployeeProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     shift_name: Mapped[str] = mapped_column(String(64), nullable=False, default="General Shift (09:30-18:30)")
     leave_balance_days: Mapped[int] = mapped_column(
         Integer, nullable=False, default=18, server_default=text("18")
+    )
+    onboarding_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="approved", server_default=text("'approved'")
+    )
+    onboarding_checklist: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")

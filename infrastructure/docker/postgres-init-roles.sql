@@ -92,6 +92,7 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.organisation_sequences TO adx_os_ap
 GRANT SELECT, INSERT, UPDATE ON TABLE public.user_action_tokens TO adx_os_app;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.webhook_endpoints TO adx_os_app;
 GRANT SELECT, INSERT, UPDATE ON TABLE public.domain_outbox_events TO adx_os_app;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.client_portal_links TO adx_os_app;
 
 -- Mapping tables supporting atomic sync/revocation in RBAC governance.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.role_permissions TO adx_os_app;

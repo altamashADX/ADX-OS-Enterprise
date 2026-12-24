@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { Download, Plus } from "lucide-react";
 import {
   DEMO_WORKFORCE_RECORDS,
   type DemoWorkforceRecord,
@@ -31,6 +31,7 @@ interface LiveEmployee {
   skills: string[];
   shift_name: string;
   leave_balance_days: number;
+  onboarding_status?: string;
   is_active: boolean;
 }
 
@@ -79,6 +80,9 @@ export function WorkforceWorkspace() {
   const [myPhone, setMyPhone] = useState<string | null>(null);
   const [mySkillsText, setMySkillsText] = useState<string | null>(null);
   const [mySaveMsg, setMySaveMsg] = useState<string | null>(null);
+  const [leaveDate, setLeaveDate] = useState("");
+  const [leaveReason, setLeaveReason] = useState("");
+  const [bulkText, setBulkText] = useState("");
 
   const [fullName, setFullName] = useState("");
   const [designation, setDesignation] = useState("Site Fabrication Supervisor");
@@ -137,6 +141,73 @@ export function WorkforceWorkspace() {
     }
     setMySaveMsg("Self-onboarding profile saved.");
     await Promise.all([myProfRes.reload(), empRes.reload()]);
+  };
+
+  const submitLeave = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrMsg(null);
+    setMySaveMsg(null);
+    const res = await osApiFetch("workforce/leave-requests", {
+      method: "POST",
+      body: JSON.stringify({
+        log_date: leaveDate,
+        hours_requested: 8,
+        reason: leaveReason,
+      }),
+    });
+    if (!res.ok) {
+      setErrMsg("Leave submission failed.");
+      return;
+    }
+    setLeaveDate("");
+    setLeaveReason("");
+    setMySaveMsg("Leave request submitted to Approvals queue.");
+    await attRes.reload();
+  };
+
+  const approveOnboarding = async (empId: string) => {
+    setErrMsg(null);
+    const res = await osApiFetch(`workforce/employees/${empId}/approve-onboarding`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      setErrMsg("Onboarding approval denied (requires workforce.roster.manage).");
+      return;
+    }
+    await empRes.reload();
+  };
+
+  const runBulkImport = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrMsg(null);
+    const rows = bulkText
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [name, desig, typ] = line.split(",").map((s) => s.trim());
+        return {
+          full_name: name || "",
+          designation: desig || "Technician",
+          employment_type:
+            typ === "contract" || typ === "site_crew" ? typ : "full_time",
+        };
+      })
+      .filter((r) => r.full_name.length >= 2);
+    if (rows.length === 0) {
+      setErrMsg("Enter one 'Full Name, Designation, full_time|contract|site_crew' per line.");
+      return;
+    }
+    const res = await osApiFetch("workforce/bulk-import", {
+      method: "POST",
+      body: JSON.stringify({ employees: rows }),
+    });
+    if (!res.ok) {
+      setErrMsg("Bulk import failed (requires workforce.roster.manage).");
+      return;
+    }
+    setBulkText("");
+    await empRes.reload();
   };
 
   const logAttendance = async (e: FormEvent) => {
@@ -381,11 +452,48 @@ export function WorkforceWorkspace() {
               </form>
             )}
 
+            {myProfRes.data && (
+              <form onSubmit={submitLeave} className="flex flex-wrap items-center gap-2 bg-adx-bg/50 px-5 py-3">
+                <span className="font-mono text-[10px] uppercase text-adx-secondary">
+                  Request Leave (Bal: {myProfRes.data.leave_balance_days}d)
+                </span>
+                <input
+                  type="date"
+                  required
+                  value={leaveDate}
+                  onChange={(e) => setLeaveDate(e.target.value)}
+                  className="rounded border border-adx-border bg-adx-card px-2 py-1 font-mono text-xs text-adx-primary"
+                />
+                <input
+                  required
+                  minLength={3}
+                  value={leaveReason}
+                  onChange={(e) => setLeaveReason(e.target.value)}
+                  placeholder="Leave reason..."
+                  className="min-w-[180px] flex-1 rounded border border-adx-border bg-adx-card px-2.5 py-1 text-xs text-adx-primary"
+                />
+                <button
+                  type="submit"
+                  className="rounded border border-adx-border px-2.5 py-1 font-mono text-[10px] uppercase text-adx-gold hover:border-adx-gold"
+                >
+                  Submit Leave
+                </button>
+              </form>
+            )}
+
             <div>
-              <div className="border-b border-adx-border px-5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-adx-border px-5 py-3">
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-secondary">
-                  Staff Roster ({(empRes.data ?? []).length})
+                  Staff Roster &amp; Onboarding Queue ({(empRes.data ?? []).length})
                 </p>
+                <a
+                  href="/api/os/workforce/payroll-export?format=csv"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded border border-adx-gold/50 bg-adx-gold/10 px-2.5 py-1 font-mono text-[10px] uppercase text-adx-gold hover:bg-adx-gold/20"
+                >
+                  <Download className="h-3 w-3" /> Payroll CSV
+                </a>
               </div>
               <div className="divide-y divide-adx-border">
                 {(empRes.data ?? []).map((emp) => (
@@ -416,9 +524,20 @@ export function WorkforceWorkspace() {
                         </div>
                       )}
                     </div>
-                    <div className="text-right">
-                      <StatusBadge status={emp.is_active ? "approved" : "on-hold"} label={emp.employment_type} />
-                      <p className="mt-1 font-mono text-[10px] text-adx-secondary">
+                    <div className="space-y-1 text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {emp.onboarding_status && emp.onboarding_status !== "approved" && (
+                          <button
+                            type="button"
+                            onClick={() => void approveOnboarding(emp.id)}
+                            className="rounded border border-adx-gold/60 bg-adx-gold/15 px-2 py-0.5 font-mono text-[10px] uppercase text-adx-gold"
+                          >
+                            Approve ({emp.onboarding_status})
+                          </button>
+                        )}
+                        <StatusBadge status={emp.is_active ? "approved" : "on-hold"} label={emp.employment_type} />
+                      </div>
+                      <p className="font-mono text-[10px] text-adx-secondary">
                         Leave bal: {emp.leave_balance_days}d
                       </p>
                     </div>
@@ -428,6 +547,25 @@ export function WorkforceWorkspace() {
                   <p className="px-5 py-6 text-xs text-adx-secondary">No employee profiles created yet.</p>
                 )}
               </div>
+
+              <form onSubmit={runBulkImport} className="space-y-2 border-t border-adx-border bg-adx-bg/50 p-4">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-adx-secondary">
+                  Bulk Roster Import (Name, Designation, full_time|contract|site_crew per line)
+                </p>
+                <textarea
+                  rows={2}
+                  value={bulkText}
+                  onChange={(e) => setBulkText(e.target.value)}
+                  placeholder="Rohan Das, LED Technician, site_crew"
+                  className="w-full rounded border border-adx-border bg-adx-card px-2.5 py-1.5 font-mono text-xs text-adx-primary"
+                />
+                <button
+                  type="submit"
+                  className="rounded border border-adx-border px-3 py-1 font-mono text-[10px] uppercase text-adx-gold hover:border-adx-gold"
+                >
+                  Import Roster Rows
+                </button>
+              </form>
             </div>
 
             <div className="p-5">

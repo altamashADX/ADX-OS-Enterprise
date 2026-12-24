@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { ArrowUpRight, Plus } from "lucide-react";
+import { ArrowUpRight, MessageSquare, Plus } from "lucide-react";
 import { LiveEnquiriesPanel } from "./LiveEnquiriesPanel";
 import { DEMO_CRM_RECORDS, type DemoCrmRecord } from "@/lib/demo-data";
 import { osApiFetch } from "@/lib/os-client";
@@ -95,6 +95,10 @@ export function CrmWorkspace() {
   const [custGstin, setCustGstin] = useState("");
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [waCustomerId, setWaCustomerId] = useState("");
+  const [waPhone, setWaPhone] = useState("");
+  const [waMsg, setWaMsg] = useState("");
+  const [waStatus, setWaStatus] = useState<string | null>(null);
 
   const [oppTitle, setOppTitle] = useState("");
   const [oppCustId, setOppCustId] = useState("");
@@ -203,6 +207,32 @@ export function CrmWorkspace() {
       setActSummary("");
       await actsRes.reload();
     }
+  };
+
+  const sendWhatsAppUpdate = async (e: FormEvent) => {
+    e.preventDefault();
+    setActionErr(null);
+    setWaStatus(null);
+    const targetCid = waCustomerId || customersRes.data?.[0]?.id;
+    if (!targetCid) {
+      setActionErr("Select a customer account first.");
+      return;
+    }
+    const res = await osApiFetch(`crm/customers/${targetCid}/whatsapp`, {
+      method: "POST",
+      body: JSON.stringify({
+        phone: waPhone.trim() || null,
+        message: waMsg.trim(),
+      }),
+    });
+    const d = (await res.json().catch(() => ({}))) as { detail?: string; status?: string };
+    if (!res.ok) {
+      setActionErr(d.detail || "Unable to send/log WhatsApp update.");
+      return;
+    }
+    setWaMsg("");
+    setWaStatus(`WhatsApp activity logged (${d.status ?? "ok"}).`);
+    await actsRes.reload();
   };
 
   const demoColumns: readonly DataTableColumn<DemoCrmRecord>[] = useMemo(
@@ -425,6 +455,48 @@ export function CrmWorkspace() {
                     ))}
                   </tbody>
                 </table>
+
+                <form
+                  onSubmit={sendWhatsAppUpdate}
+                  className="flex flex-wrap items-center gap-2 border-t border-adx-border bg-adx-bg/70 p-4"
+                >
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-adx-gold">
+                    <MessageSquare className="h-3.5 w-3.5" /> WhatsApp Update
+                  </span>
+                  <select
+                    value={waCustomerId || customersRes.data?.[0]?.id || ""}
+                    onChange={(e) => setWaCustomerId(e.target.value)}
+                    className="rounded border border-adx-border bg-adx-card px-2 py-1.5 text-xs text-adx-primary"
+                  >
+                    {(customersRes.data || []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} · {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    value={waPhone}
+                    onChange={(e) => setWaPhone(e.target.value)}
+                    placeholder="+91 Phone"
+                    className="w-32 rounded border border-adx-border bg-adx-card px-2 py-1.5 text-xs text-adx-primary"
+                  />
+                  <input
+                    required
+                    value={waMsg}
+                    onChange={(e) => setWaMsg(e.target.value)}
+                    placeholder="Order milestone / quote update..."
+                    className="min-w-[200px] flex-1 rounded border border-adx-border bg-adx-card px-2.5 py-1.5 text-xs text-adx-primary"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded border border-adx-gold/60 bg-adx-gold/15 px-3 py-1.5 font-mono text-[10px] uppercase text-adx-gold hover:bg-adx-gold/25"
+                  >
+                    Send / Log
+                  </button>
+                  {waStatus && (
+                    <span className="w-full font-mono text-[10px] text-emerald-300">{waStatus}</span>
+                  )}
+                </form>
               </div>
             </div>
           )}

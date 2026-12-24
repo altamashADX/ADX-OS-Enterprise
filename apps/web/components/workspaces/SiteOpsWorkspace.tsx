@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { Camera, Plus } from "lucide-react";
 import { getModuleById } from "@/lib/modules";
 import { osApiFetch } from "@/lib/os-client";
 import { LiveConnectionBanner, useLiveResource } from "@/lib/use-live-resource";
@@ -25,6 +25,7 @@ interface LiveSiteLog {
   safety_observations: string | null;
   issues_delays: string | null;
   client_approval_status: string;
+  photo_refs?: string[];
 }
 
 export function SiteOpsWorkspace() {
@@ -37,6 +38,7 @@ export function SiteOpsWorkspace() {
   const [progress, setProgress] = useState("50");
   const [workCompleted, setWorkCompleted] = useState("");
   const [safetyObs, setSafetyObs] = useState("Full PPE, harness & barricade verified");
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const submitLog = async (e: FormEvent) => {
@@ -47,6 +49,24 @@ export function SiteOpsWorkspace() {
       setErrMsg("Select an active project first.");
       return;
     }
+
+    const photoRefs: string[] = [];
+    if (photoFile) {
+      const fd = new FormData();
+      fd.append("title", `Site Proof (${new Date().toISOString().slice(0, 10)})`);
+      fd.append("folder", "Site Proofs");
+      fd.append("entity_type", "project");
+      fd.append("entity_id", pid);
+      fd.append("file", photoFile);
+      const upRes = await osApiFetch("documents/upload", { method: "POST", body: fd });
+      if (!upRes.ok) {
+        setErrMsg("Photo proof upload failed (check size/format & documents.file.upload permission).");
+        return;
+      }
+      const doc = (await upRes.json()) as { id: string };
+      photoRefs.push(doc.id);
+    }
+
     const res = await osApiFetch("site-logs", {
       method: "POST",
       body: JSON.stringify({
@@ -56,6 +76,7 @@ export function SiteOpsWorkspace() {
         progress_pct: Number(progress || 0),
         work_completed: workCompleted,
         safety_observations: safetyObs,
+        photo_refs: photoRefs,
       }),
     });
     if (!res.ok) {
@@ -63,6 +84,7 @@ export function SiteOpsWorkspace() {
       return;
     }
     setWorkCompleted("");
+    setPhotoFile(null);
     await logsRes.reload();
   };
 
@@ -124,6 +146,16 @@ export function SiteOpsWorkspace() {
             </div>
             <textarea required rows={3} placeholder="Work completed today *" value={workCompleted} onChange={(e) => setWorkCompleted(e.target.value)} className="w-full rounded-[3px] border border-adx-border bg-adx-card px-3 py-2 text-sm text-adx-primary" />
             <input placeholder="Safety observations" value={safetyObs} onChange={(e) => setSafetyObs(e.target.value)} className="h-10 w-full rounded-[3px] border border-adx-border bg-adx-card px-3 text-xs text-adx-primary" />
+            <label className="flex cursor-pointer items-center gap-2 rounded-[3px] border border-dashed border-adx-border bg-adx-card px-3 py-2 text-xs text-adx-secondary hover:border-adx-gold">
+              <Camera className="h-4 w-4 text-adx-gold" />
+              <span className="truncate">{photoFile ? photoFile.name : "Attach Site Photo / Proof (PNG, JPG, PDF)"}</span>
+              <input
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,.pdf"
+                onChange={(e) => setPhotoFile(e.target.files?.[0] ?? null)}
+                className="hidden"
+              />
+            </label>
             <button type="submit" className="inline-flex h-10 w-full items-center justify-center gap-1 rounded-[3px] bg-adx-gold font-mono text-xs font-bold uppercase tracking-wider text-[#0D0D0D]">
               <Plus className="h-4 w-4" /> Log Site DPR
             </button>
@@ -139,6 +171,21 @@ export function SiteOpsWorkspace() {
                 <p className="mt-1.5 text-sm text-adx-primary">{lg.work_completed}</p>
                 {lg.safety_observations && (
                   <p className="mt-1 font-mono text-[11px] text-adx-secondary">Safety: {lg.safety_observations}</p>
+                )}
+                {lg.photo_refs && lg.photo_refs.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {lg.photo_refs.map((docId) => (
+                      <a
+                        key={docId}
+                        href={`/api/os/documents/${docId}/download`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded border border-adx-gold/40 bg-adx-gold/10 px-2 py-0.5 font-mono text-[10px] text-adx-gold"
+                      >
+                        Proof Doc
+                      </a>
+                    ))}
+                  </div>
                 )}
               </div>
             ))}

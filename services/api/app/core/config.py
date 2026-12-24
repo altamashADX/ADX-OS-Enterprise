@@ -98,13 +98,16 @@ class Settings(BaseSettings):
     ZOHO_CLIENT_ID: str | None = None
     CLICKUP_TEAM_ID: str | None = None
     WHATSAPP_PHONE_NUMBER_ID: str | None = None
+    WHATSAPP_ACCESS_TOKEN: str | None = None
     STORAGE_S3_BUCKET: str | None = None
     STORAGE_S3_ENDPOINT: str | None = None
     STORAGE_S3_REGION: str = "auto"
     STORAGE_S3_ACCESS_KEY_ID: str | None = None
     STORAGE_S3_SECRET_ACCESS_KEY: str | None = None
     AI_PROVIDER_API_KEY: str | None = None
+    AI_PROVIDER_BASE_URL: str = "https://api.openai.com/v1"
     AI_PROVIDER_MODEL: str = "adx-deterministic-v1"
+    PLATFORM_ADMIN_EMAILS: Annotated[list[str], NoDecode] = []
 
     @field_validator(
         "DATABASE_URL",
@@ -120,6 +123,7 @@ class Settings(BaseSettings):
         "ZOHO_CLIENT_ID",
         "CLICKUP_TEAM_ID",
         "WHATSAPP_PHONE_NUMBER_ID",
+        "WHATSAPP_ACCESS_TOKEN",
         "STORAGE_S3_BUCKET",
         "STORAGE_S3_ENDPOINT",
         "STORAGE_S3_ACCESS_KEY_ID",
@@ -136,6 +140,23 @@ class Settings(BaseSettings):
             stripped = value.strip()
             return stripped if stripped else None
         raise ValueError("Configuration string value must be a string or null.")
+
+    @field_validator("PLATFORM_ADMIN_EMAILS", mode="before")
+    @classmethod
+    def parse_platform_admin_emails(cls, value: Any) -> list[str]:
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith("["):
+                import json
+
+                parsed = json.loads(stripped)
+                return [str(v).strip().lower() for v in parsed if str(v).strip()]
+            return [v.strip().lower() for v in stripped.split(",") if v.strip()]
+        if isinstance(value, list):
+            return [str(v).strip().lower() for v in value if str(v).strip()]
+        raise ValueError("PLATFORM_ADMIN_EMAILS must be a list or comma-separated string.")
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

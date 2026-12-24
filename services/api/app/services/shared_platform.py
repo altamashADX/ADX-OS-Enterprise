@@ -29,6 +29,7 @@ from app.models.finance_workforce import (
     FinanceLedgerEntry,
     GovernmentTender,
     NotificationItem,
+    WorkforceAttendanceLog,
     WorkspaceTask,
 )
 from app.models.operations import (
@@ -324,6 +325,33 @@ class SharedPlatformService:
                 ).scalar_one_or_none()
                 if doc is not None and doc.approval_status == "pending_approval":
                     doc.approval_status = "approved" if decision == "approved" else "draft"
+        elif req.entity_type == "workforce_attendance":
+            try:
+                att_uuid = uuid.UUID(req.entity_id)
+            except ValueError:
+                att_uuid = None
+            if att_uuid is not None:
+                att = (
+                    await session.execute(
+                        select(WorkforceAttendanceLog).where(
+                            WorkforceAttendanceLog.organisation_id == org_id,
+                            WorkforceAttendanceLog.id == att_uuid,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if att is not None and att.leave_status == "pending":
+                    att.leave_status = "approved" if decision == "approved" else "rejected"
+                    if decision == "approved":
+                        emp = (
+                            await session.execute(
+                                select(EmployeeProfile).where(
+                                    EmployeeProfile.organisation_id == org_id,
+                                    EmployeeProfile.id == att.employee_id,
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        if emp is not None and emp.leave_balance_days > 0:
+                            emp.leave_balance_days -= 1
 
         await SharedPlatformService.create_notification(
             session,

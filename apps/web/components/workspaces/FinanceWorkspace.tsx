@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { FileCode2, Plus } from "lucide-react";
+import { FileCode2, FileDown, Plus } from "lucide-react";
 import {
   DEMO_INVOICES,
   type DemoInvoiceRecord,
@@ -388,6 +388,14 @@ export function FinanceWorkspace() {
                           Settle Full
                         </button>
                       )}
+                      <a
+                        href={`/api/os/finance/records/${rec.id}/pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-adx-gold/50 bg-adx-gold/10 px-2 py-1 font-mono text-[10px] uppercase text-adx-gold hover:bg-adx-gold/20"
+                      >
+                        <FileDown className="h-3 w-3" /> PDF
+                      </a>
                       <a
                         href={`/api/os/finance/records/${rec.id}/tally-xml`}
                         target="_blank"

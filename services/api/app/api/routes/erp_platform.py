@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import secrets
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +22,7 @@ from app.api.deps import (
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import recovery_rate_limiter
 from app.db.session import get_db_session
+from app.models.estimation import Quotation
 from app.models.finance_workforce import (
     ApprovalRequest,
     AutomationRule,
@@ -28,6 +30,8 @@ from app.models.finance_workforce import (
     NotificationItem,
     WorkspaceTask,
 )
+from app.models.operations import Project
+from app.models.platform_security import ClientPortalLink
 from app.repositories.audit_log import AuditLogRepository
 from app.schemas.erp import (
     AiAssistRequest,
@@ -42,6 +46,7 @@ from app.schemas.erp import (
     TaskUpdate,
 )
 from app.services.ai_assist import AiAssistService
+from app.services.automation_worker import AutomationEngineService
 from app.services.integrations import inspect_integrations
 from app.services.rbac import AuthorizedPrincipal
 from app.services.rbac_governance import AuditRequestContext
@@ -50,13 +55,20 @@ from app.services.shared_platform import (
     initialize_adg_starter_workspace,
     next_entity_code,
 )
-from app.services.user_recovery import UserRecoveryService
+from app.services.user_recovery import UserRecoveryService, hash_action_token
 
 router = APIRouter(tags=["platform-shared"])
 
 
 class SmtpTestRequest(BaseModel):
     recipient_email: EmailStr | None = None
+
+
+class PortalLinkCreateRequest(BaseModel):
+    portal_type: str = Field(pattern="^(quotation|project)$")
+    entity_id: uuid.UUID
+    label: str = Field(min_length=2, max_length=160)
+    expires_days: int = Field(default=14, ge=1, le=90)
 
 
 def _ctx(request: Request) -> AuditRequestContext:
@@ -537,6 +549,21 @@ async def toggle_automation_rule(
 
 
 @router.post(
+    "/automations/run-now",
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def run_automations_now(
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("ai_automations.rule.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, int]:
+    return await AutomationEngineService.run_cycle_for_organisation(
+        db,
+        organisation_id=authorized.principal.organisation.id,
+        actor_membership_id=authorized.principal.membership.id,
+    )
+
+
+@router.post(
     "/ai/assist",
     dependencies=[Depends(enforce_csrf_for_cookie_auth)],
 )
@@ -637,3 +664,139 @@ async def initialize_starter_workspace(
         organisation_id=authorized.principal.organisation.id,
         actor_membership_id=authorized.principal.membership.id,
     )
+
+
+@router.get("/portal-links")
+async def list_portal_links(
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("crm.client.read"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[dict[str, object]]:
+    org_id = authorized.principal.organisation.id
+    rows = (
+        (
+            await db.execute(
+                select(ClientPortalLink)
+                .where(ClientPortalLink.organisation_id == org_id)
+                .order_by(desc(ClientPortalLink.created_at))
+                .limit(100)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        {
+            "id": str(r.id),
+            "portal_type": r.portal_type,
+            "entity_id": str(r.entity_id),
+            "label": r.label,
+            "client_decision": r.client_decision,
+            "client_decision_notes": r.client_decision_notes,
+            "expires_at": r.expires_at.isoformat(),
+            "revoked_at": r.revoked_at.isoformat() if r.revoked_at else None,
+            "last_accessed_at": r.last_accessed_at.isoformat() if r.last_accessed_at else None,
+            "decided_at": r.decided_at.isoformat() if r.decided_at else None,
+        }
+        for r in rows
+    ]
+
+
+@router.post(
+    "/portal-links",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def create_portal_link(
+    request: Request,
+    payload: PortalLinkCreateRequest,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("commercial.quotation.export"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, object]:
+    org_id = authorized.principal.organisation.id
+    if payload.portal_type == "quotation":
+        entity = (
+            await db.execute(
+                select(Quotation).where(Quotation.organisation_id == org_id, Quotation.id == payload.entity_id)
+            )
+        ).scalar_one_or_none()
+    else:
+        entity = (
+            await db.execute(
+                select(Project).where(Project.organisation_id == org_id, Project.id == payload.entity_id)
+            )
+        ).scalar_one_or_none()
+    if entity is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{payload.portal_type.title()} not found.")
+
+    raw_token = secrets.token_urlsafe(32)
+    expires_at = datetime.now(UTC) + timedelta(days=payload.expires_days)
+    link = ClientPortalLink(
+        organisation_id=org_id,
+        portal_type=payload.portal_type,
+        entity_id=payload.entity_id,
+        token_hash=hash_action_token(raw_token),
+        label=payload.label.strip(),
+        expires_at=expires_at,
+        created_by_membership_id=authorized.principal.membership.id,
+    )
+    db.add(link)
+    await db.flush()
+    ctx = _ctx(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=org_id,
+        actor_type="user",
+        actor_membership_id=authorized.principal.membership.id,
+        action="portal.link.created",
+        entity_type="client_portal_link",
+        entity_id=str(link.id),
+        request_id=ctx.request_id,
+        ip_address=ctx.ip_address,
+        user_agent=ctx.user_agent,
+        metadata={"portal_type": payload.portal_type, "entity_id": str(payload.entity_id)},
+    )
+    await db.commit()
+    return {
+        "id": str(link.id),
+        "portal_type": link.portal_type,
+        "entity_id": str(link.entity_id),
+        "label": link.label,
+        "portal_path": f"/portal/{raw_token}",
+        "expires_at": link.expires_at.isoformat(),
+    }
+
+
+@router.delete(
+    "/portal-links/{link_id}",
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def revoke_portal_link(
+    request: Request,
+    link_id: uuid.UUID,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("commercial.quotation.export"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, str]:
+    org_id = authorized.principal.organisation.id
+    link = (
+        await db.execute(
+            select(ClientPortalLink).where(
+                ClientPortalLink.organisation_id == org_id, ClientPortalLink.id == link_id
+            )
+        )
+    ).scalar_one_or_none()
+    if link is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Portal link not found.")
+    link.revoked_at = datetime.now(UTC)
+    ctx = _ctx(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=org_id,
+        actor_type="user",
+        actor_membership_id=authorized.principal.membership.id,
+        action="portal.link.revoked",
+        entity_type="client_portal_link",
+        entity_id=str(link.id),
+        request_id=ctx.request_id,
+    )
+    await db.commit()
+    return {"detail": "Client portal link revoked."}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { FileDown, Plus } from "lucide-react";
+import { FileDown, Plus, Share2 } from "lucide-react";
 import { DEMO_QUOTATIONS } from "@/lib/demo-data";
 import { getModuleById } from "@/lib/modules";
 import { osApiFetch } from "@/lib/os-client";
@@ -81,6 +81,7 @@ export function CommercialWorkspace() {
   ]);
   const [marginPct, setMarginPct] = useState("18");
   const [gstPct, setGstPct] = useState("18");
+  const [portalShareUrl, setPortalShareUrl] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const isLive = !quotesRes.authRequired;
@@ -162,6 +163,29 @@ export function CommercialWorkspace() {
       return;
     }
     await quotesRes.reload();
+  };
+
+  const sharePortalLink = async (q: LiveQuotation) => {
+    setErrMsg(null);
+    setPortalShareUrl(null);
+    const res = await osApiFetch("portal-links", {
+      method: "POST",
+      body: JSON.stringify({
+        portal_type: "quotation",
+        entity_id: q.id,
+        label: `${q.code} — ${q.project_title}`,
+        expires_days: 14,
+      }),
+    });
+    const d = (await res.json().catch(() => ({}))) as { detail?: string; portal_path?: string };
+    if (!res.ok || !d.portal_path) {
+      setErrMsg(d.detail || "Unable to create client portal link.");
+      return;
+    }
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const full = `${origin}${d.portal_path}`;
+    setPortalShareUrl(full);
+    await navigator.clipboard?.writeText(full).catch(() => null);
   };
 
   const estArea = lines
@@ -364,6 +388,14 @@ export function CommercialWorkspace() {
           </form>
 
           <div className="lg:col-span-8">
+            {portalShareUrl && (
+              <div className="border-b border-adx-border bg-emerald-950/25 px-4 py-2.5 font-mono text-[11px] text-emerald-200">
+                Client Portal Link Copied (14d):{" "}
+                <a href={portalShareUrl} target="_blank" rel="noreferrer" className="underline text-adx-gold">
+                  {portalShareUrl}
+                </a>
+              </div>
+            )}
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead className="border-b border-adx-border bg-adx-muted font-mono text-[10px] uppercase text-adx-secondary">
@@ -443,6 +475,13 @@ export function CommercialWorkspace() {
                           >
                             <FileDown className="h-3 w-3" /> PDF
                           </a>
+                          <button
+                            type="button"
+                            onClick={() => void sharePortalLink(q)}
+                            className="inline-flex items-center gap-1 rounded-[2px] border border-adx-gold/50 px-2 py-0.5 font-mono text-[10px] text-adx-gold hover:bg-adx-gold/15"
+                          >
+                            <Share2 className="h-3 w-3" /> Portal
+                          </button>
                         </div>
                       </td>
                     </tr>

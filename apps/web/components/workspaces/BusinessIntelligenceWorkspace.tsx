@@ -40,11 +40,28 @@ interface AgeingPayload {
   payables_ageing: Record<string, string>;
 }
 
+interface JobCostingRow {
+  project_id: string;
+  code: string;
+  name: string;
+  stage: string;
+  progress_pct: number;
+  quoted_amount: string;
+  budget_amount: string;
+  po_committed: string;
+  total_committed_cost: string;
+  budget_variance: string;
+  invoiced_amount: string;
+  collected_amount: string;
+  projected_margin_pct: number;
+}
+
 export function BusinessIntelligenceWorkspace() {
   const mod = getModuleById("analytics");
   const biRes = useLiveResource<BiAnalytics>("bi/analytics");
   const ovRes = useLiveResource<OverviewPayload>("command-centre/overview");
   const ageRes = useLiveResource<AgeingPayload>("finance/ageing");
+  const jobCostRes = useLiveResource<JobCostingRow[]>("bi/job-costing");
 
   const bi = biRes.data;
   const kpi = ovRes.data?.kpis;
@@ -83,6 +100,7 @@ export function BusinessIntelligenceWorkspace() {
           void biRes.reload();
           void ovRes.reload();
           void ageRes.reload();
+          void jobCostRes.reload();
         }}
         moduleLabel="BI & Analytics"
       />
@@ -212,6 +230,61 @@ export function BusinessIntelligenceWorkspace() {
                   </div>
                 </>
               )}
+            </div>
+          </div>
+
+          <div className="bg-adx-card p-5">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-gold">
+              Job Costing vs. Budget Variance ({(jobCostRes.data ?? []).length} Projects)
+            </p>
+            <div className="mt-3 overflow-x-auto border border-adx-border">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-adx-border bg-adx-muted font-mono text-[10px] uppercase text-adx-secondary">
+                  <tr>
+                    <th className="px-4 py-2">Project</th>
+                    <th className="px-4 py-2 text-right">Quoted / Budget</th>
+                    <th className="px-4 py-2 text-right">PO + Cost</th>
+                    <th className="px-4 py-2 text-right">Variance</th>
+                    <th className="px-4 py-2 text-right">Billed / Collected</th>
+                    <th className="px-4 py-2 text-right">Margin %</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-adx-border">
+                  {(jobCostRes.data ?? []).map((jc) => (
+                    <tr key={jc.project_id}>
+                      <td className="px-4 py-2">
+                        <span className="font-mono text-adx-gold">{jc.code}</span> · {jc.name}
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono">
+                        ₹{jc.quoted_amount} / ₹{jc.budget_amount}
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono">
+                        ₹{jc.total_committed_cost}
+                      </td>
+                      <td
+                        className={`px-4 py-2 text-right font-mono ${
+                          Number(jc.budget_variance) >= 0 ? "text-emerald-300" : "text-red-300"
+                        }`}
+                      >
+                        ₹{jc.budget_variance}
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono">
+                        ₹{jc.invoiced_amount} / ₹{jc.collected_amount}
+                      </td>
+                      <td className="px-4 py-2 text-right font-mono font-semibold text-adx-gold">
+                        {jc.projected_margin_pct}%
+                      </td>
+                    </tr>
+                  ))}
+                  {(jobCostRes.data ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-4 text-center text-adx-secondary">
+                        No live projects recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

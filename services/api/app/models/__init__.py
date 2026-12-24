@@ -33,6 +33,7 @@ from app.models.operations import (
 )
 from app.models.organisation import Department, Organisation
 from app.models.platform_security import (
+    ClientPortalLink,
     DomainOutboxEvent,
     OrganisationSequence,
     UserActionToken,
@@ -46,6 +47,7 @@ __all__ = [
     "ApprovalRequest",
     "AuditLog",
     "AutomationRule",
+    "ClientPortalLink",
     "CmsInsight",
     "CmsProject",
     "CmsServiceOverride",

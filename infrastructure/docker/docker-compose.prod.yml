@@ -43,6 +43,7 @@ services:
       ZOHO_CLIENT_ID: ${ZOHO_CLIENT_ID:-}
       CLICKUP_TEAM_ID: ${CLICKUP_TEAM_ID:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
       STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
       STORAGE_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT:-}
       STORAGE_S3_REGION: ${STORAGE_S3_REGION:-auto}
@@ -56,12 +57,41 @@ services:
       ENQUIRY_NOTIFICATION_FROM: ${ENQUIRY_NOTIFICATION_FROM:-}
       ENQUIRY_NOTIFICATION_TO: ${ENQUIRY_NOTIFICATION_TO:-}
       AI_PROVIDER_API_KEY: ${AI_PROVIDER_API_KEY:-}
+      AI_PROVIDER_BASE_URL: ${AI_PROVIDER_BASE_URL:-https://api.openai.com/v1}
       AI_PROVIDER_MODEL: ${AI_PROVIDER_MODEL:-adx-deterministic-v1}
+      PLATFORM_ADMIN_EMAILS: ${PLATFORM_ADMIN_EMAILS:-[]}
     volumes:
       - adx_os_documents:/var/lib/adx-os/documents
       - adx_os_enquiries:/var/lib/adx-os/enquiries
     ports:
       - "127.0.0.1:8000:8000"
+    networks:
+      - adx_internal
+
+  worker:
+    build:
+      context: ../../services/api
+      dockerfile: ../../infrastructure/docker/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["python", "-m", "app.worker"]
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (adx_os_app runtime role)}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set high-entropy JWT_SECRET_KEY}
+      PUBLIC_WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:-https://os.adxverse.com}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set exact production origins JSON array}
+      COOKIE_SECURE: "true"
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      ENQUIRY_NOTIFICATION_FROM: ${ENQUIRY_NOTIFICATION_FROM:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      WHATSAPP_ACCESS_TOKEN: ${WHATSAPP_ACCESS_TOKEN:-}
     networks:
       - adx_internal
 

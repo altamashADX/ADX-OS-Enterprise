@@ -1158,3 +1158,275 @@ async def test_postgresql_rls_composite_fk_and_hardening_guards(
     finally:
         await dispose_engine()
         get_settings.cache_clear()
+
+
+@pytest.mark.anyio
+async def test_market_ready_tier1_tier2_tier3_suite(
+    erp_disposable_db: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    _dispose_db_after_test: None,
+) -> None:
+    """Verify Worker, Portal Links, Invoice/PO PDFs, Site Photos, Job Costing, Payroll/Leave, WhatsApp, and Platform Admin."""
+    from datetime import timedelta
+
+    monkeypatch.setenv("DATABASE_URL", erp_disposable_db)
+    monkeypatch.setenv("JWT_SECRET_KEY", _TEST_JWT_SECRET)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("DOCUMENTS_UPLOAD_DIR", str(tmp_path / "docs"))
+    monkeypatch.setenv("PLATFORM_ADMIN_EMAILS", '["super.admin@example.com"]')
+    get_settings.cache_clear()
+
+    async with get_session_factory()() as db:
+        adg = (await db.execute(select(Organisation).where(Organisation.code == "ADG"))).scalar_one()
+        owner_role = (
+            await db.execute(select(Role).where(Role.organisation_id == adg.id, Role.code == "OWNER_DIRECTOR"))
+        ).scalar_one()
+        u = User(
+            email="super.admin@example.com",
+            full_name="Super Admin Owner",
+            password_hash=hash_password(_PASSWORD),
+            auth_provider="local",
+            is_verified=True,
+            is_active=True,
+        )
+        db.add(u)
+        await db.flush()
+        now_utc = datetime.now(UTC)
+        m = OrganisationMembership(organisation_id=adg.id, user_id=u.id, status="active", joined_at=now_utc)
+        db.add(m)
+        await db.flush()
+        db.add(UserRole(organisation_id=adg.id, membership_id=m.id, role_id=owner_role.id, assigned_by_membership_id=m.id))
+        await db.commit()
+
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        tok = (await client.post("/api/v1/auth/login", json={"email": "super.admin@example.com", "password": _PASSWORD})).json()["access_token"]
+        h = {"Authorization": f"Bearer {tok}"}
+
+        # Starter catalogs for worker rules + rate library
+        assert (await client.post("/api/v1/workspace/initialize-starter", headers=h)).status_code == 200
+
+        # Customer + WhatsApp log
+        cust = (
+            await client.post(
+                "/api/v1/crm/customers",
+                headers=h,
+                json={"name": "Eastern Metro Corp", "contact_phone": "+919830012345", "city": "Kolkata"},
+            )
+        ).json()
+        wa_res = await client.post(
+            f"/api/v1/crm/customers/{cust['id']}/whatsapp",
+            headers=h,
+            json={"phone": "+919830012345", "message": "Your signage fabrication is scheduled for dispatch tomorrow."},
+        )
+        assert wa_res.status_code == 200
+        assert wa_res.json()["status"] == "logged_offline_not_configured"
+
+        # Quotation + Client Portal Link -> Client Decision updates status to accepted!
+        quote_res = await client.post(
+            "/api/v1/commercial/quotations",
+            headers=h,
+            json={
+                "customer_id": cust["id"],
+                "project_title": "Metro Pylon & LED Signage",
+                "lines": [
+                    {
+                        "category": "signage",
+                        "description": "LED Pylon Sign",
+                        "unit": "sqft",
+                        "length_val": "10",
+                        "width_val": "4",
+                        "quantity": "1",
+                        "material_rate": "800",
+                        "labour_rate": "200",
+                    }
+                ],
+            },
+        )
+        assert quote_res.status_code == 201
+        quote = quote_res.json()
+        q_link = await client.post(
+            "/api/v1/portal-links",
+            headers=h,
+            json={"portal_type": "quotation", "entity_id": quote["id"], "label": "Eastern Metro Sign-Off"},
+        )
+        assert q_link.status_code == 201
+        q_token = q_link.json()["portal_path"].split("/portal/")[1]
+
+        portal_get = await client.get(f"/api/v1/public/portal/{q_token}")
+        assert portal_get.status_code == 200
+        assert portal_get.json()["quotation"]["code"] == quote["code"]
+
+        portal_dec = await client.post(
+            f"/api/v1/public/portal/{q_token}/decision",
+            json={"decision": "accepted", "notes": "Approved for immediate fabrication."},
+        )
+        assert portal_dec.status_code == 200
+        assert portal_dec.json()["status"] == "accepted"
+
+        # Project + Site Photo Proof upload + Site Log + Project Portal Link + Job Costing + PO PDF + Invoice PDF
+        proj = (
+            await client.post(
+                "/api/v1/projects",
+                headers=h,
+                json={"customer_id": cust["id"], "quotation_id": quote["id"], "name": "Metro Station Pylons", "budget_amount": "55000"},
+            )
+        ).json()
+
+        photo_doc = await client.post(
+            "/api/v1/documents/upload",
+            headers=h,
+            data={"title": "Site Proof Day 1", "folder": "Site Proofs", "entity_type": "project", "entity_id": proj["id"]},
+            files={"file": ("site1.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png")},
+        )
+        assert photo_doc.status_code == 201
+        photo_id = photo_doc.json()["id"]
+
+        site_log = await client.post(
+            "/api/v1/site-logs",
+            headers=h,
+            json={
+                "project_id": proj["id"],
+                "log_date": date.today().isoformat(),
+                "workers_present": 5,
+                "progress_pct": 40,
+                "work_completed": "Erected foundation anchor bolts.",
+                "photo_refs": [photo_id],
+            },
+        )
+        assert site_log.status_code == 201
+        assert photo_id in site_log.json()["photo_refs"]
+
+        p_link = await client.post(
+            "/api/v1/portal-links",
+            headers=h,
+            json={"portal_type": "project", "entity_id": proj["id"], "label": "Metro Tracker"},
+        )
+        assert p_link.status_code == 201
+        p_token = p_link.json()["portal_path"].split("/portal/")[1]
+        p_get = await client.get(f"/api/v1/public/portal/{p_token}")
+        assert p_get.status_code == 200
+        assert len(p_get.json()["project"]["photos"]) == 1
+        assert (await client.get(f"/api/v1/public/portal/{p_token}/photos/{photo_id}")).status_code == 200
+
+        # Supplier PO + PDF
+        sup = (await client.post("/api/v1/procurement/suppliers", headers=h, json={"name": "AluBond India", "category": "ACP"})).json()
+        po = (
+            await client.post(
+                "/api/v1/procurement/orders",
+                headers=h,
+                json={
+                    "order_type": "purchase_order",
+                    "supplier_id": sup["id"],
+                    "project_id": proj["id"],
+                    "items": [{"sku": "ACP-4MM", "item_name": "4mm ACP Sheet", "unit": "sheet", "qty_ordered": 10, "unit_price": 1800}],
+                },
+            )
+        ).json()
+        po_pdf = await client.get(f"/api/v1/procurement/orders/{po['id']}/pdf", headers=h)
+        assert po_pdf.status_code == 200
+        assert po_pdf.content.startswith(b"%PDF-1.4")
+
+        # Overdue invoice -> worker cycle -> Finance PDF + Job Costing
+        past_due = (date.today() - timedelta(days=5)).isoformat()
+        inv = (
+            await client.post(
+                "/api/v1/finance/records",
+                headers=h,
+                json={
+                    "record_type": "invoice",
+                    "customer_id": cust["id"],
+                    "project_id": proj["id"],
+                    "quotation_id": quote["id"],
+                    "issue_date": past_due,
+                    "due_date": past_due,
+                    "total_amount": "25000.00",
+                    "milestone_label": "Milestone 1",
+                },
+            )
+        ).json()
+        assert (await client.post(f"/api/v1/finance/records/{inv['id']}/issue", headers=h)).status_code == 200
+        inv_pdf = await client.get(f"/api/v1/finance/records/{inv['id']}/pdf", headers=h)
+        assert inv_pdf.status_code == 200
+        assert inv_pdf.content.startswith(b"%PDF-1.4")
+
+        worker_res = await client.post("/api/v1/automations/run-now", headers=h)
+        assert worker_res.status_code == 200
+        assert worker_res.json()["invoices_marked_overdue"] >= 1
+
+        costing = await client.get(f"/api/v1/projects/{proj['id']}/costing", headers=h)
+        assert costing.status_code == 200
+        assert Decimal(costing.json()["po_committed"]) > Decimal("0.00")
+        assert (await client.get("/api/v1/bi/job-costing", headers=h)).status_code == 200
+
+        # Workforce Bulk Import + Invite + Onboarding Approval + Leave + Payroll CSV
+        roles = (await client.get("/api/v1/admin/roles", headers=h)).json()
+        fab_role = next(r for r in roles if r["code"] == "FABRICATION_TEAM")
+        inv_staff = await client.post(
+            "/api/v1/admin/users/invite",
+            headers=h,
+            json={"email": "crew.lead@example.com", "full_name": "Crew Lead", "role_id": fab_role["id"]},
+        )
+        assert inv_staff.status_code == 201
+        tok_staff = inv_staff.json()["activation_path"].split("token=")[1].split("&")[0]
+        assert (
+            await client.post(
+                "/api/v1/auth/reset-password",
+                json={"token": tok_staff, "new_password": "CrewLead#Pass2026!", "phone": "+919000011111", "skills": ["Welding"]},
+            )
+        ).status_code == 200
+        crew_login = (await client.post("/api/v1/auth/login", json={"email": "crew.lead@example.com", "password": "CrewLead#Pass2026!"})).json()
+        h_crew = {"Authorization": f"Bearer {crew_login['access_token']}"}
+        assert (
+            await client.post(
+                "/api/v1/workforce/leave-requests",
+                headers=h_crew,
+                json={"log_date": (date.today() + timedelta(days=2)).isoformat(), "hours_requested": 8, "reason": "Family event"},
+            )
+        ).status_code == 201
+
+        bulk = await client.post(
+            "/api/v1/workforce/bulk-import",
+            headers=h,
+            json={"employees": [{"full_name": "Bulk Helper", "designation": "Fitter", "employment_type": "site_crew"}]},
+        )
+        assert bulk.status_code == 201
+
+        roster = (await client.get("/api/v1/workforce/employees", headers=h)).json()
+        crew_emp = next(e for e in roster if e["employee_code"] == inv_staff.json()["employee_code"])
+        assert crew_emp["onboarding_status"] == "submitted"
+        assert (await client.post(f"/api/v1/workforce/employees/{crew_emp['id']}/approve-onboarding", headers=h)).json()["onboarding_status"] == "approved"
+
+        payroll_csv = await client.get("/api/v1/workforce/payroll-export?format=csv", headers=h)
+        assert payroll_csv.status_code == 200
+        assert b"EmployeeCode,FullName" in payroll_csv.content
+
+        # Platform Super-Admin fail-closed for crew, open for PLATFORM_ADMIN_EMAILS
+        assert (await client.get("/api/v1/platform/overview", headers=h_crew)).status_code == 403
+        plat_ov = await client.get("/api/v1/platform/overview", headers=h)
+        assert plat_ov.status_code == 200
+        assert plat_ov.json()["total_organisations"] >= 1
+
+        new_org = await client.post(
+            "/api/v1/platform/organisations",
+            headers=h,
+            json={
+                "code": "NOVA",
+                "name": "Nova Architectural Graphics",
+                "owner_email": "owner@nova.example",
+                "owner_full_name": "Nova Director",
+                "plan_tier": "growth",
+                "max_seats": 15,
+            },
+        )
+        assert new_org.status_code == 201
+        upd_plan = await client.patch(
+            f"/api/v1/platform/organisations/{new_org.json()['organisation_id']}/plan",
+            headers=h,
+            json={"plan_tier": "enterprise", "max_seats": 50},
+        )
+    assert upd_plan.status_code == 200
+    assert upd_plan.json()["max_seats"] == 50
+    await dispose_engine()
+    get_settings.cache_clear()

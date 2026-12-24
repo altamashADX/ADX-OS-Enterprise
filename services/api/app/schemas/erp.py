@@ -616,12 +616,34 @@ class EmployeeResponse(OrmBase):
     skills: list[str]
     shift_name: str
     leave_balance_days: int
+    onboarding_status: str = "approved"
+    onboarding_checklist: list[dict[str, Any]] = Field(default_factory=list)
     is_active: bool
 
 
 class MyWorkforceProfileUpdate(BaseModel):
     phone_masked: str | None = Field(default=None, max_length=40)
     skills: list[str] | None = Field(default=None, max_length=20)
+    onboarding_checklist: list[dict[str, Any]] | None = None
+
+
+class LeaveRequestCreate(BaseModel):
+    log_date: date
+    hours_requested: Decimal = Field(default=Decimal("8.00"), gt=0, le=24)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class BulkEmployeeImportItem(BaseModel):
+    full_name: str = Field(min_length=2, max_length=160)
+    designation: str = Field(min_length=2, max_length=120)
+    employment_type: Literal["full_time", "contract", "site_crew"] = "full_time"
+    shift_name: str = Field(default="General Shift (09:30-18:30)", max_length=64)
+    phone_masked: str | None = Field(default=None, max_length=40)
+    skills: list[str] = Field(default_factory=list)
+
+
+class BulkEmployeeImportRequest(BaseModel):
+    employees: list[BulkEmployeeImportItem] = Field(min_length=1, max_length=100)
 
 
 class AttendanceCreate(BaseModel):

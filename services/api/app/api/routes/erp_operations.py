@@ -8,7 +8,8 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import desc, select
+from fastapi.responses import Response
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -16,7 +17,7 @@ from app.api.deps import _parse_request_id, enforce_csrf_for_cookie_auth, extrac
 from app.db.session import get_db_session
 from app.models.crm_sales import CustomerAccount
 from app.models.estimation import Quotation
-from app.models.finance_workforce import ApprovalRequest
+from app.models.finance_workforce import ApprovalRequest, ControlledDocument, FinanceLedgerEntry
 from app.models.operations import (
     InventoryItem,
     ProductionWorkOrder,
@@ -50,6 +51,7 @@ from app.schemas.erp import (
     WorkOrderUpdate,
 )
 from app.services.costing import q2
+from app.services.pdf_export import render_document_pdf
 from app.services.rbac import AuthorizedPrincipal
 from app.services.rbac_governance import AuditRequestContext
 from app.services.shared_platform import SharedPlatformService, next_entity_code
@@ -271,48 +273,82 @@ async def add_milestone(
     return MilestoneResponse.model_validate(ms)
 
 
-@router.post(
-    "/projects/{project_id}/milestones/{milestone_id}/complete",
-    response_model=MilestoneResponse,
-    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
-)
-async def complete_milestone(
-    request: Request,
+@router.get("/projects/{project_id}/costing")
+async def get_project_job_costing(
     project_id: uuid.UUID,
-    milestone_id: uuid.UUID,
-    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("projects.stage_gate.approve"))],
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("projects.job.read"))],
     db: Annotated[AsyncSession, Depends(get_db_session)],
-) -> MilestoneResponse:
+) -> dict[str, object]:
     org_id = authorized.principal.organisation.id
-    ms = (
+    proj = (
         await db.execute(
-            select(ProjectMilestone).where(
-                ProjectMilestone.organisation_id == org_id,
-                ProjectMilestone.project_id == project_id,
-                ProjectMilestone.id == milestone_id,
-            )
+            select(Project).where(Project.organisation_id == org_id, Project.id == project_id)
         )
     ).scalar_one_or_none()
-    if ms is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Milestone not found.")
+    if proj is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
 
-    ms.status = "completed"
-    ms.completed_at = datetime.now(UTC)
-    ms.signoff_by_membership_id = authorized.principal.membership.id
-    ctx = _ctx(request)
-    await AuditLogRepository.record_event(
-        db,
-        organisation_id=org_id,
-        actor_type="user",
-        actor_membership_id=authorized.principal.membership.id,
-        action="projects.stage_gate.approved",
-        entity_type="project_milestone",
-        entity_id=str(ms.id),
-        metadata={"project_id": str(project_id), "request_id": str(ctx.request_id)},
+    quoted_amt = Decimal("0.00")
+    if proj.quotation_id:
+        q = (
+            await db.execute(
+                select(Quotation).where(Quotation.organisation_id == org_id, Quotation.id == proj.quotation_id)
+            )
+        ).scalar_one_or_none()
+        if q is not None:
+            quoted_amt = q.grand_total
+
+    po_committed = q2(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(PurchaseOrder.total_amount), 0)).where(
+                    PurchaseOrder.organisation_id == org_id,
+                    PurchaseOrder.project_id == proj.id,
+                    PurchaseOrder.status != "cancelled",
+                )
+            )
+        ).scalar_one()
     )
-    await db.commit()
-    await db.refresh(ms)
-    return MilestoneResponse.model_validate(ms)
+    invoiced_amt = q2(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(FinanceLedgerEntry.total_amount), 0)).where(
+                    FinanceLedgerEntry.organisation_id == org_id,
+                    FinanceLedgerEntry.project_id == proj.id,
+                    FinanceLedgerEntry.record_type.in_(["invoice", "proforma"]),
+                    FinanceLedgerEntry.status != "void",
+                )
+            )
+        ).scalar_one()
+    )
+    collected_amt = q2(
+        (
+            await db.execute(
+                select(func.coalesce(func.sum(FinanceLedgerEntry.paid_amount), 0)).where(
+                    FinanceLedgerEntry.organisation_id == org_id,
+                    FinanceLedgerEntry.project_id == proj.id,
+                    FinanceLedgerEntry.record_type.in_(["invoice", "advance", "proforma"]),
+                    FinanceLedgerEntry.status != "void",
+                )
+            )
+        ).scalar_one()
+    )
+    committed = q2(max(proj.actual_cost, po_committed))
+    rev_base = quoted_amt if quoted_amt > 0 else proj.budget_amount
+    return {
+        "project_id": str(proj.id),
+        "code": proj.code,
+        "name": proj.name,
+        "quoted_amount": str(q2(quoted_amt)),
+        "budget_amount": str(q2(proj.budget_amount)),
+        "po_committed": str(po_committed),
+        "actual_cost": str(q2(proj.actual_cost)),
+        "total_committed_cost": str(committed),
+        "budget_variance": str(q2(proj.budget_amount - committed)),
+        "invoiced_amount": str(invoiced_amt),
+        "collected_amount": str(collected_amt),
+        "projected_margin_pct": round(float(((rev_base - committed) / rev_base) * 100), 1) if rev_base > 0 else 0.0,
+    }
 
 
 # --- Module 6: Procurement ---
@@ -688,6 +724,63 @@ async def receive_grn(
     return PurchaseOrderResponse.model_validate(po)
 
 
+@router.get("/procurement/orders/{order_id}/pdf")
+async def export_purchase_order_pdf(
+    order_id: uuid.UUID,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("procurement.requisition.read"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    org = authorized.principal.organisation
+    po = (
+        await db.execute(
+            select(PurchaseOrder).where(PurchaseOrder.organisation_id == org.id, PurchaseOrder.id == order_id)
+        )
+    ).scalar_one_or_none()
+    if po is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase order not found.")
+    sup_name = "Unassigned Supplier"
+    sup_gst = "N/A"
+    if po.supplier_id:
+        sup = (
+            await db.execute(
+                select(Supplier).where(Supplier.organisation_id == org.id, Supplier.id == po.supplier_id)
+            )
+        ).scalar_one_or_none()
+        if sup:
+            sup_name = sup.name
+            sup_gst = sup.gstin or "N/A"
+
+    body_lines = [
+        f"{idx + 1}. [{ln.get('sku', '-')}] {ln.get('item_name', '')[:34]} | Qty {ln.get('qty_ordered', '0')} {ln.get('unit', '')} @ {ln.get('unit_price', '0')}"
+        for idx, ln in enumerate(po.items_json or [])
+        if isinstance(ln, dict)
+    ]
+    body_lines.extend(
+        [
+            "-" * 88,
+            f"Subtotal : INR {po.subtotal:,.2f}",
+            f"GST      : INR {po.gst_amount:,.2f}",
+            f"PO Total : INR {po.total_amount:,.2f}",
+        ]
+    )
+    pdf_bytes = render_document_pdf(
+        title=f"{org.name.upper()} — PURCHASE ORDER",
+        subtitle=f"{po.code} · {po.order_type.upper()} · Status: {po.status.upper()}",
+        metadata_lines=[
+            f"Supplier : {sup_name} (GSTIN: {sup_gst})",
+            f"Delivery : {po.expected_delivery_date.isoformat() if po.expected_delivery_date else 'Standard Lead Time'}",
+            f"Notes    : {(po.comparative_notes or '-')[:72]}",
+        ],
+        body_lines=body_lines,
+        footer_note=f"ADX OS · {org.name} · Authorized Purchase Document",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{po.code}.pdf"'},
+    )
+
+
 # --- Module 7: Inventory ---
 
 @router.get("/inventory/items", response_model=list[InventoryItemResponse])
@@ -1052,6 +1145,32 @@ async def create_site_log(
     if proj is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found.")
 
+    # Verify any UUID photo references belong to ControlledDocument records within this organisation
+    validated_photo_refs: list[str] = []
+    for raw_ref in payload.photo_refs:
+        ref_str = str(raw_ref).strip()
+        if not ref_str:
+            continue
+        try:
+            doc_uuid = uuid.UUID(ref_str)
+        except ValueError:
+            validated_photo_refs.append(ref_str[:120])
+            continue
+        doc = (
+            await db.execute(
+                select(ControlledDocument).where(
+                    ControlledDocument.organisation_id == org_id,
+                    ControlledDocument.id == doc_uuid,
+                )
+            )
+        ).scalar_one_or_none()
+        if doc is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Referenced site proof photo document not found in this organisation.",
+            )
+        validated_photo_refs.append(str(doc.id))
+
     log = SiteDailyLog(
         organisation_id=org_id,
         project_id=payload.project_id,
@@ -1065,7 +1184,7 @@ async def create_site_log(
         issues_delays=payload.issues_delays,
         client_approval_status=payload.client_approval_status,
         handover_notes=payload.handover_notes,
-        photo_refs=payload.photo_refs,
+        photo_refs=validated_photo_refs,
     )
     db.add(log)
     if payload.progress_pct > proj.progress_pct:

@@ -597,11 +597,28 @@ _REV_007_DELTA = _SchemaDelta(
     non_pii_count_tables=("organisation_sequences", "webhook_endpoints", "domain_outbox_events"),
 )
 
+_REV_008_DELTA = _SchemaDelta(
+    tables=("client_portal_links",),
+    triggers=(("client_portal_links", "trg_client_portal_links_set_updated_at"),),
+    indexes=("ix_client_portal_links_org_entity",),
+    foreign_keys=("fk_client_portal_links_organisation_id_organisations",),
+    check_constraints=(
+        "ck_client_portal_links_client_portal_link_type_valid",
+        "ck_client_portal_links_client_portal_decision_valid",
+        "ck_workforce_employees_workforce_onboarding_status_valid",
+    ),
+    unique_constraints=("uq_client_portal_links_token_hash",),
+    app_table_grants=(("client_portal_links", "SELECT, INSERT, UPDATE"),),
+    runtime_read_probe_tables=("client_portal_links",),
+    non_pii_count_tables=("client_portal_links",),
+)
+
 _SCHEMA_REVISIONS: tuple[tuple[str, _SchemaDelta], ...] = (
     ("004", _REV_004_DELTA),
     ("005", _REV_005_DELTA),
     ("006", _REV_006_DELTA),
     ("007", _REV_007_DELTA),
+    ("008", _REV_008_DELTA),
 )
 
 

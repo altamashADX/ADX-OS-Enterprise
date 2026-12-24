@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
 import {
   Building2,
   Check,
@@ -508,13 +509,21 @@ export function AdministrationWorkspace() {
           </p>
         </div>
         {isLive && (
-          <button
-            type="button"
-            onClick={() => void initStarter()}
-            className="inline-flex items-center gap-1.5 rounded-[3px] border border-adx-gold/50 bg-adx-gold/10 px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-adx-gold hover:bg-adx-gold/20"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> Initialize Starter Catalogs
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/os/platform-admin"
+              className="inline-flex items-center gap-1.5 rounded-[3px] border border-adx-border bg-adx-bg px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-adx-secondary hover:border-adx-gold hover:text-adx-gold"
+            >
+              <Building2 className="h-3.5 w-3.5" /> SaaS Tenants
+            </Link>
+            <button
+              type="button"
+              onClick={() => void initStarter()}
+              className="inline-flex items-center gap-1.5 rounded-[3px] border border-adx-gold/50 bg-adx-gold/10 px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-adx-gold hover:bg-adx-gold/20"
+            >
+              <Sparkles className="h-3.5 w-3.5" /> Initialize Starter Catalogs
+            </button>
+          </div>
         )}
       </section>
 

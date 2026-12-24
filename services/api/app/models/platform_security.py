@@ -147,3 +147,43 @@ class DomainOutboxEvent(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ClientPortalLink(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Token-scoped client sign-off & live project tracker link."""
+
+    __tablename__ = "client_portal_links"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_client_portal_links_token_hash"),
+        CheckConstraint(
+            "portal_type IN ('quotation', 'project')",
+            name="client_portal_link_type_valid",
+        ),
+        CheckConstraint(
+            "client_decision IN ('pending', 'accepted', 'revision_requested')",
+            name="client_portal_decision_valid",
+        ),
+        Index("ix_client_portal_links_org_entity", "organisation_id", "portal_type", "entity_id"),
+    )
+
+    organisation_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("organisations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    portal_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    entity_id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False)
+    label: Mapped[str] = mapped_column(String(160), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_accessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    client_decision: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending", server_default=text("'pending'")
+    )
+    client_decision_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decided_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_by_membership_id: Mapped[uuid.UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), nullable=True
+    )

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Plus } from "lucide-react";
+import { FileDown, Plus } from "lucide-react";
 import {
   DEMO_PROCUREMENT_RECORDS,
   type DemoProcurementRecord,
@@ -420,6 +420,14 @@ export function ProcurementWorkspace() {
                           Receive Full GRN
                         </button>
                       )}
+                      <a
+                        href={`/api/os/procurement/orders/${po.id}/pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-[2px] border border-adx-border px-2 py-1 font-mono text-[10px] uppercase text-adx-secondary hover:border-adx-gold hover:text-adx-gold"
+                      >
+                        <FileDown className="h-3 w-3" /> PO PDF
+                      </a>
                     </div>
                   </div>
                 </div>

@@ -231,6 +231,7 @@ class UserRecoveryService:
                     employment_type=employment_type,
                     department_id=department_id,
                     shift_name=shift_name.strip()[:80] if shift_name and shift_name.strip() else "General Shift (09:30-18:30)",
+                    onboarding_status="pending_activation",
                     is_active=True,
                 )
             )
@@ -554,7 +555,7 @@ class UserRecoveryService:
                     if skills is not None
                     else None
                 )
-                if clean_phone is not None or clean_skills is not None:
+                if clean_phone is not None or clean_skills is not None or rec.purpose == "invite":
                     emp = (
                         await db.execute(
                             select(EmployeeProfile)
@@ -570,6 +571,8 @@ class UserRecoveryService:
                             emp.phone_masked = clean_phone
                         if clean_skills is not None:
                             emp.skills = clean_skills
+                        if emp.onboarding_status == "pending_activation":
+                            emp.onboarding_status = "submitted"
 
                 if rec.purpose == "invite":
                     await SharedPlatformService.create_notification(

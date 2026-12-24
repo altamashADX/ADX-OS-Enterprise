@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+
+logger = logging.getLogger("app.ai_assist")
 from app.models.crm_sales import SalesOpportunity
 from app.models.enquiry import Enquiry
 from app.models.estimation import Quotation
@@ -240,8 +244,58 @@ class AiAssistService:
         if query_echo:
             narrative = f"Query analysed for '{query_echo}' ({mode}): {narrative}"
 
+        provider_mode = "deterministic_local"
+        if provider_configured and summary_lines:
+            try:
+                base_url = settings.AI_PROVIDER_BASE_URL.rstrip("/")
+                model_name = (
+                    settings.AI_PROVIDER_MODEL
+                    if settings.AI_PROVIDER_MODEL != "adx-deterministic-v1"
+                    else "gpt-4o-mini"
+                )
+                sys_prompt = (
+                    "You are ADX OS Executive Co-Pilot for a signage, fabrication, and infrastructure company. "
+                    "Summarize the verified tenant metrics concisely with concrete operational next steps. "
+                    "Never invent numbers not present in the context and remind that human sign-off is required."
+                )
+                user_ctx = (
+                    f"Mode: {mode}\n"
+                    f"User question: {query_echo or 'Operational briefing'}\n"
+                    f"Verified metrics: {'; '.join(summary_lines)}\n"
+                    f"Pending human approvals: {pending_approvals}"
+                )
+                async with httpx.AsyncClient(timeout=12.0) as client:
+                    resp = await client.post(
+                        f"{base_url}/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {settings.AI_PROVIDER_API_KEY}",
+                            "Content-Type": "application/json",
+                        },
+                        json={
+                            "model": model_name,
+                            "temperature": 0.2,
+                            "max_tokens": 350,
+                            "messages": [
+                                {"role": "system", "content": sys_prompt},
+                                {"role": "user", "content": user_ctx},
+                            ],
+                        },
+                    )
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        choices = data.get("choices") or []
+                        content = choices[0].get("message", {}).get("content") if choices else None
+                        if isinstance(content, str) and content.strip():
+                            narrative = content.strip()[:2400]
+                            provider_mode = "external_llm"
+            except Exception as exc:
+                logger.warning(
+                    "ai_assist.external_fallback",
+                    extra={"event": "ai_assist.external_fallback", "error_type": type(exc).__name__},
+                )
+
         return {
-            "provider_mode": "external_configured" if provider_configured else "deterministic_local",
+            "provider_mode": provider_mode,
             "provider_configured": provider_configured,
             "mode": mode,
             "human_approval_required": True,

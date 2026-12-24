@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { Bot, Power, Sparkles } from "lucide-react";
+import { Bot, Play, Power, Sparkles } from "lucide-react";
 import {
   DEMO_AUTOMATION_RECORDS,
   type DemoAutomationRecord,
@@ -80,6 +80,7 @@ export function AiAutomationsWorkspace() {
   const [prompt, setPrompt] = useState("");
   const [runningAi, setRunningAi] = useState(false);
   const [aiResult, setAiResult] = useState<AiAssistResult | null>(null);
+  const [cycleSummary, setCycleSummary] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -107,6 +108,21 @@ export function AiAutomationsWorkspace() {
       setErrMsg("Rule toggle denied (requires ai_automations.rule.manage).");
       return;
     }
+    await rulesRes.reload();
+  };
+
+  const runWorkerNow = async () => {
+    setErrMsg(null);
+    setCycleSummary(null);
+    const res = await osApiFetch("automations/run-now", { method: "POST" });
+    if (!res.ok) {
+      setErrMsg("Automation cycle failed (requires ai_automations.rule.manage).");
+      return;
+    }
+    const stats = (await res.json()) as Record<string, number>;
+    setCycleSummary(
+      `Cycle executed: ${stats.rules_evaluated ?? 0} rules, ${stats.invoices_marked_overdue ?? 0} overdue flagged, ${stats.low_stock_alerts ?? 0} stock alerts, ${stats.approval_escalations ?? 0} escalations, ${stats.outbox_delivered ?? 0} outbox delivered.`,
+    );
     await rulesRes.reload();
   };
 
@@ -263,11 +279,23 @@ export function AiAutomationsWorkspace() {
           </div>
 
           <div className="lg:col-span-7">
-            <div className="border-b border-adx-border px-5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-adx-border px-5 py-3">
               <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-secondary">
                 Configured Automation Rules ({(rulesRes.data ?? []).length})
               </p>
+              <button
+                type="button"
+                onClick={() => void runWorkerNow()}
+                className="inline-flex items-center gap-1 rounded-[2px] border border-adx-gold/50 bg-adx-gold/10 px-2.5 py-1 font-mono text-[10px] uppercase text-adx-gold hover:bg-adx-gold/20"
+              >
+                <Play className="h-3 w-3" /> Run Cycle Now
+              </button>
             </div>
+            {cycleSummary && (
+              <div className="border-b border-adx-border bg-emerald-950/20 px-5 py-2 font-mono text-[11px] text-emerald-300">
+                {cycleSummary}
+              </div>
+            )}
             <div className="divide-y divide-adx-border">
               {(rulesRes.data ?? []).map((rule) => (
                 <div key={rule.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">

@@ -7,7 +7,7 @@ import io
 import uuid
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import Response
@@ -38,6 +38,7 @@ from app.models.operations import (
     ProductionWorkOrder,
     Project,
     PurchaseOrder,
+    StockMovement,
     Supplier,
 )
 from app.models.organisation import Department
@@ -45,10 +46,12 @@ from app.repositories.audit_log import AuditLogRepository
 from app.schemas.erp import (
     AttendanceCreate,
     AttendanceResponse,
+    BulkEmployeeImportRequest,
     EmployeeCreate,
     EmployeeResponse,
     FinanceRecordCreate,
     FinanceRecordResponse,
+    LeaveRequestCreate,
     MyWorkforceProfileUpdate,
     PaymentAllocationRequest,
     TenderCreate,
@@ -58,6 +61,7 @@ from app.schemas.erp import (
 from app.services.costing import q2
 from app.services.integrations import render_tally_voucher_xml
 from app.services.membership import CurrentPrincipal
+from app.services.pdf_export import render_document_pdf
 from app.services.rbac import AuthorizedPrincipal
 from app.services.rbac_governance import AuditRequestContext
 from app.services.shared_platform import SharedPlatformService, next_entity_code
@@ -440,6 +444,93 @@ async def export_tally_xml(
     )
 
 
+@router.get("/finance/records/{record_id}/pdf")
+async def export_finance_record_pdf(
+    record_id: uuid.UUID,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("finance.invoice.read"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Response:
+    org = authorized.principal.organisation
+    entry = (
+        await db.execute(
+            select(FinanceLedgerEntry).where(
+                FinanceLedgerEntry.organisation_id == org.id, FinanceLedgerEntry.id == record_id
+            )
+        )
+    ).scalar_one_or_none()
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Finance record not found.")
+
+    party_name = "General Account"
+    party_gstin = "Unregistered"
+    if entry.customer_id:
+        cust = (
+            await db.execute(
+                select(CustomerAccount).where(
+                    CustomerAccount.organisation_id == org.id, CustomerAccount.id == entry.customer_id
+                )
+            )
+        ).scalar_one_or_none()
+        if cust:
+            party_name = cust.name
+            party_gstin = cust.gstin or "Unregistered"
+    elif entry.supplier_id:
+        sup = (
+            await db.execute(
+                select(Supplier).where(Supplier.organisation_id == org.id, Supplier.id == entry.supplier_id)
+            )
+        ).scalar_one_or_none()
+        if sup:
+            party_name = sup.name
+            party_gstin = sup.gstin or "Unregistered"
+
+    body_lines = [
+        f"Milestone / Narrative : {entry.milestone_label or entry.record_type.title()}",
+        f"Total Billed Amount   : INR {entry.total_amount:,.2f}",
+        f"Paid / Settled        : INR {entry.paid_amount:,.2f}",
+        f"Balance Outstanding   : INR {q2(entry.total_amount - entry.paid_amount):,.2f}",
+    ]
+    if entry.quotation_id:
+        q = (
+            await db.execute(
+                select(Quotation).where(Quotation.organisation_id == org.id, Quotation.id == entry.quotation_id)
+            )
+        ).scalar_one_or_none()
+        if q is not None:
+            body_lines.extend(
+                [
+                    f"Linked Quotation      : {q.code} (Tax mode: {q.tax_mode})",
+                    f"Taxable Subtotal      : INR {q.subtotal:,.2f}",
+                    f"CGST / SGST / IGST    : INR {q.cgst_amount:,.2f} / {q.sgst_amount:,.2f} / {q.igst_amount:,.2f}",
+                ]
+            )
+    if entry.payment_history:
+        body_lines.append("-" * 88)
+        body_lines.append("Payment History:")
+        for p in entry.payment_history:
+            if isinstance(p, dict):
+                body_lines.append(
+                    f"  - {p.get('date', '')} | {p.get('mode', '')} | Ref: {p.get('reference', '-')} | INR {p.get('amount', '0.00')}"
+                )
+
+    pdf_bytes = render_document_pdf(
+        title=f"{org.name.upper()} — {entry.record_type.replace('_', ' ').upper()}",
+        subtitle=f"{entry.code} · Status: {entry.status.upper()} · Tally Ref: {entry.tally_voucher_ref or 'Pending'}",
+        metadata_lines=[
+            f"Party Name  : {party_name}",
+            f"Party GSTIN : {party_gstin}",
+            f"Issue Date  : {entry.issue_date.isoformat()} · Due Date: {entry.due_date.isoformat() if entry.due_date else 'On Receipt'}",
+        ],
+        body_lines=body_lines,
+        footer_note=f"ADX OS · {org.name} · Tally Prime remains statutory accounting authority",
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{entry.code}.pdf"'},
+    )
+
+
 # --- Government Tenders ---
 
 @router.get("/tenders", response_model=list[TenderResponse])
@@ -725,6 +816,10 @@ async def update_my_workforce_profile(
         emp.phone_masked = payload.phone_masked.strip()[:40] if payload.phone_masked and payload.phone_masked.strip() else None
     if "skills" in payload.model_fields_set and payload.skills is not None:
         emp.skills = [s.strip()[:60] for s in payload.skills if isinstance(s, str) and s.strip()][:20]
+    if "onboarding_checklist" in payload.model_fields_set and payload.onboarding_checklist is not None:
+        emp.onboarding_checklist = payload.onboarding_checklist[:20]
+    if emp.onboarding_status == "pending_activation":
+        emp.onboarding_status = "submitted"
 
     ctx = _ctx(request)
     await AuditLogRepository.record_event(
@@ -740,6 +835,264 @@ async def update_my_workforce_profile(
     await db.commit()
     await db.refresh(emp)
     return EmployeeResponse.model_validate(emp)
+
+
+@router.post(
+    "/workforce/employees/{emp_id}/approve-onboarding",
+    response_model=EmployeeResponse,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def approve_employee_onboarding(
+    request: Request,
+    emp_id: uuid.UUID,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("workforce.roster.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> EmployeeResponse:
+    org_id = authorized.principal.organisation.id
+    emp = (
+        await db.execute(
+            select(EmployeeProfile).where(
+                EmployeeProfile.organisation_id == org_id, EmployeeProfile.id == emp_id
+            )
+        )
+    ).scalar_one_or_none()
+    if emp is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee profile not found.")
+    emp.onboarding_status = "approved"
+    ctx = _ctx(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=org_id,
+        actor_type="user",
+        actor_membership_id=authorized.principal.membership.id,
+        action="workforce.onboarding.approved",
+        entity_type="employee_profile",
+        entity_id=str(emp.id),
+        metadata={"employee_code": emp.employee_code, "request_id": str(ctx.request_id)},
+    )
+    await db.commit()
+    await db.refresh(emp)
+    return EmployeeResponse.model_validate(emp)
+
+
+@router.post(
+    "/workforce/bulk-import",
+    response_model=list[EmployeeResponse],
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def bulk_import_employees(
+    request: Request,
+    payload: BulkEmployeeImportRequest,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("workforce.roster.manage"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[EmployeeResponse]:
+    org_id = authorized.principal.organisation.id
+    created: list[EmployeeProfile] = []
+    for item in payload.employees:
+        code = await next_entity_code(
+            db, model=EmployeeProfile, code_col=EmployeeProfile.employee_code, org_id=org_id, prefix="EMP"
+        )
+        emp = EmployeeProfile(
+            organisation_id=org_id,
+            employee_code=code,
+            full_name=item.full_name.strip(),
+            designation=item.designation.strip(),
+            employment_type=item.employment_type,
+            phone_masked=item.phone_masked.strip()[:40] if item.phone_masked else None,
+            skills=[s.strip()[:60] for s in item.skills if s.strip()][:20],
+            shift_name=item.shift_name.strip()[:64],
+            onboarding_status="approved",
+        )
+        db.add(emp)
+        created.append(emp)
+    await db.flush()
+    ctx = _ctx(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=org_id,
+        actor_type="user",
+        actor_membership_id=authorized.principal.membership.id,
+        action="workforce.employees.bulk_imported",
+        entity_type="employee_profile",
+        entity_id="bulk",
+        metadata={"count": len(created), "request_id": str(ctx.request_id)},
+    )
+    await db.commit()
+    for emp in created:
+        await db.refresh(emp)
+    return [EmployeeResponse.model_validate(e) for e in created]
+
+
+@router.post(
+    "/workforce/leave-requests",
+    response_model=AttendanceResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def submit_leave_request(
+    request: Request,
+    payload: LeaveRequestCreate,
+    principal: Annotated[CurrentPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> AttendanceResponse:
+    org_id = principal.organisation.id
+    emp = (
+        await db.execute(
+            select(EmployeeProfile).where(
+                EmployeeProfile.organisation_id == org_id,
+                EmployeeProfile.membership_id == principal.membership.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if emp is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No linked employee roster profile exists for your membership.",
+        )
+
+    row = WorkforceAttendanceLog(
+        organisation_id=org_id,
+        employee_id=emp.id,
+        log_date=payload.log_date,
+        check_in_status="on_leave",
+        hours_worked=Decimal("0.00"),
+        overtime_hours=Decimal("0.00"),
+        leave_status="pending",
+        notes=payload.reason.strip(),
+    )
+    db.add(row)
+    await db.flush()
+
+    apr_code = await next_entity_code(
+        db, model=ApprovalRequest, code_col=ApprovalRequest.code, org_id=org_id, prefix="APR"
+    )
+    db.add(
+        ApprovalRequest(
+            organisation_id=org_id,
+            code=apr_code,
+            approval_type="leave_request",
+            entity_type="workforce_attendance",
+            entity_id=str(row.id),
+            title=f"Leave Request: {emp.full_name} ({payload.log_date.isoformat()})",
+            summary=payload.reason.strip(),
+            requested_by_membership_id=principal.membership.id,
+            status="pending",
+        )
+    )
+    await SharedPlatformService.create_notification(
+        db,
+        organisation_id=org_id,
+        category="workforce",
+        title=f"Leave Request {apr_code}",
+        message=f"{emp.full_name} requested leave on {payload.log_date.isoformat()}.",
+        entity_type="workforce_attendance",
+        entity_id=str(row.id),
+    )
+    await db.commit()
+    await db.refresh(row)
+    return AttendanceResponse.model_validate(row)
+
+
+@router.get("/workforce/payroll-export", response_model=None)
+async def export_payroll_summary(
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("workforce.roster.read"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    month: str | None = None,
+    format: str = "json",
+) -> Any:
+    org_id = authorized.principal.organisation.id
+    today = date.today()
+    try:
+        year, mon = (int(x) for x in (month or today.strftime("%Y-%m")).split("-", 1))
+        start_d = date(year, mon, 1)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid month format; use YYYY-MM.") from exc
+    next_month = date(year + (1 if mon == 12 else 0), 1 if mon == 12 else mon + 1, 1)
+
+    emps = (
+        (
+            await db.execute(
+                select(EmployeeProfile)
+                .where(EmployeeProfile.organisation_id == org_id)
+                .order_by(EmployeeProfile.employee_code)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    logs = (
+        (
+            await db.execute(
+                select(WorkforceAttendanceLog).where(
+                    WorkforceAttendanceLog.organisation_id == org_id,
+                    WorkforceAttendanceLog.log_date >= start_d,
+                    WorkforceAttendanceLog.log_date < next_month,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    by_emp: dict[uuid.UUID, list[WorkforceAttendanceLog]] = {}
+    for lg in logs:
+        by_emp.setdefault(lg.employee_id, []).append(lg)
+
+    summary_rows: list[dict[str, object]] = []
+    for emp in emps:
+        emp_logs = by_emp.get(emp.id, [])
+        present_days = sum(1 for x in emp_logs if x.check_in_status in {"present", "site_duty"})
+        site_days = sum(1 for x in emp_logs if x.check_in_status == "site_duty")
+        half_days = sum(1 for x in emp_logs if x.check_in_status == "half_day")
+        leave_days = sum(1 for x in emp_logs if x.check_in_status == "on_leave")
+        hours = q2(sum((x.hours_worked for x in emp_logs), Decimal("0.00")))
+        overtime = q2(sum((x.overtime_hours for x in emp_logs), Decimal("0.00")))
+        summary_rows.append(
+            {
+                "employee_code": emp.employee_code,
+                "full_name": emp.full_name,
+                "designation": emp.designation,
+                "employment_type": emp.employment_type,
+                "month": start_d.strftime("%Y-%m"),
+                "present_days": present_days,
+                "site_duty_days": site_days,
+                "half_days": half_days,
+                "leave_days": leave_days,
+                "total_hours": str(hours),
+                "overtime_hours": str(overtime),
+                "leave_balance_days": emp.leave_balance_days,
+            }
+        )
+
+    if format.lower() == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "EmployeeCode",
+                "FullName",
+                "Designation",
+                "EmploymentType",
+                "Month",
+                "PresentDays",
+                "SiteDutyDays",
+                "HalfDays",
+                "LeaveDays",
+                "TotalHours",
+                "OvertimeHours",
+                "LeaveBalance",
+            ]
+        )
+        for row in summary_rows:
+            writer.writerow(list(row.values()))
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="adx-payroll-{start_d.strftime("%Y-%m")}.csv"'},
+        )
+
+    return summary_rows
 
 
 @router.get("/workforce/attendance", response_model=list[AttendanceResponse])
@@ -1087,3 +1440,88 @@ async def export_bi_projects_csv(
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="adx-os-projects-bi.csv"'},
     )
+
+
+@router.get("/bi/job-costing")
+async def get_job_costing_variance_report(
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("command_centre.overview.read"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[dict[str, object]]:
+    """Live Job Costing vs. Budget Variance across all projects in the active organisation."""
+    org_id = authorized.principal.organisation.id
+    projects = (
+        (await db.execute(select(Project).where(Project.organisation_id == org_id).order_by(desc(Project.created_at))))
+        .scalars()
+        .all()
+    )
+    report: list[dict[str, object]] = []
+    for p in projects:
+        quoted_val = Decimal("0.00")
+        if p.quotation_id:
+            q_row = (
+                await db.execute(
+                    select(Quotation).where(Quotation.organisation_id == org_id, Quotation.id == p.quotation_id)
+                )
+            ).scalar_one_or_none()
+            if q_row is not None:
+                quoted_val = q_row.grand_total
+
+        po_committed = q2(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(PurchaseOrder.total_amount), 0)).where(
+                        PurchaseOrder.organisation_id == org_id,
+                        PurchaseOrder.project_id == p.id,
+                        PurchaseOrder.status != "cancelled",
+                    )
+                )
+            ).scalar_one()
+        )
+        invoiced_amt = q2(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(FinanceLedgerEntry.total_amount), 0)).where(
+                        FinanceLedgerEntry.organisation_id == org_id,
+                        FinanceLedgerEntry.project_id == p.id,
+                        FinanceLedgerEntry.record_type.in_(["invoice", "proforma"]),
+                        FinanceLedgerEntry.status != "void",
+                    )
+                )
+            ).scalar_one()
+        )
+        collected_amt = q2(
+            (
+                await db.execute(
+                    select(func.coalesce(func.sum(FinanceLedgerEntry.paid_amount), 0)).where(
+                        FinanceLedgerEntry.organisation_id == org_id,
+                        FinanceLedgerEntry.project_id == p.id,
+                        FinanceLedgerEntry.record_type.in_(["invoice", "advance", "proforma"]),
+                        FinanceLedgerEntry.status != "void",
+                    )
+                )
+            ).scalar_one()
+        )
+        total_committed_cost = q2(max(p.actual_cost, po_committed))
+        variance_amt = q2(p.budget_amount - total_committed_cost)
+        rev_base = quoted_val if quoted_val > 0 else p.budget_amount
+        margin_pct = round(float(((rev_base - total_committed_cost) / rev_base) * 100), 1) if rev_base > 0 else 0.0
+        report.append(
+            {
+                "project_id": str(p.id),
+                "code": p.code,
+                "name": p.name,
+                "stage": p.stage,
+                "status": p.status,
+                "progress_pct": p.progress_pct,
+                "quoted_amount": str(q2(quoted_val)),
+                "budget_amount": str(q2(p.budget_amount)),
+                "po_committed": str(po_committed),
+                "actual_cost": str(q2(p.actual_cost)),
+                "total_committed_cost": str(total_committed_cost),
+                "budget_variance": str(variance_amt),
+                "invoiced_amount": str(invoiced_amt),
+                "collected_amount": str(collected_amt),
+                "projected_margin_pct": margin_pct,
+            }
+        )
+    return report

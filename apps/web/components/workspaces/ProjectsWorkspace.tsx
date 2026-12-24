@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { CheckCircle2, Plus } from "lucide-react";
+import { CheckCircle2, Plus, Share2 } from "lucide-react";
 import { DEMO_ACTIVE_PROJECTS } from "@/lib/demo-data";
 import { getModuleById } from "@/lib/modules";
 import { osApiFetch } from "@/lib/os-client";
@@ -38,14 +38,24 @@ interface LiveProject {
   milestones: LiveMilestone[];
 }
 
+interface JobCostingRow {
+  project_id: string;
+  po_committed: string;
+  total_committed_cost: string;
+  budget_variance: string;
+  projected_margin_pct: number;
+}
+
 export function ProjectsWorkspace() {
   const mod = getModuleById("projects");
   const projRes = useLiveResource<LiveProject[]>("projects");
   const custRes = useLiveResource<LiveCustomer[]>("crm/customers");
+  const costRes = useLiveResource<JobCostingRow[]>("bi/job-costing");
 
   const [customerId, setCustomerId] = useState("");
   const [name, setName] = useState("");
   const [budget, setBudget] = useState("150000");
+  const [portalUrl, setPortalUrl] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
 
   const isLive = !projRes.authRequired;
@@ -89,6 +99,29 @@ export function ProjectsWorkspace() {
       method: "POST",
     });
     await projRes.reload();
+  };
+
+  const shareProjectTracker = async (p: LiveProject) => {
+    setErrMsg(null);
+    setPortalUrl(null);
+    const res = await osApiFetch("portal-links", {
+      method: "POST",
+      body: JSON.stringify({
+        portal_type: "project",
+        entity_id: p.id,
+        label: `${p.code} — ${p.name}`,
+        expires_days: 30,
+      }),
+    });
+    const d = (await res.json().catch(() => ({}))) as { detail?: string; portal_path?: string };
+    if (!res.ok || !d.portal_path) {
+      setErrMsg(d.detail || "Unable to issue client tracker link.");
+      return;
+    }
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const full = `${origin}${d.portal_path}`;
+    setPortalUrl(full);
+    await navigator.clipboard?.writeText(full).catch(() => null);
   };
 
   return (
@@ -178,17 +211,35 @@ export function ProjectsWorkspace() {
           </form>
 
           <div className="divide-y divide-adx-border lg:col-span-8">
-            {(projRes.data || []).map((p) => (
+            {portalUrl && (
+              <div className="bg-emerald-950/25 px-5 py-2.5 font-mono text-[11px] text-emerald-200">
+                Client Tracker Link Copied (30d):{" "}
+                <a href={portalUrl} target="_blank" rel="noreferrer" className="underline text-adx-gold">
+                  {portalUrl}
+                </a>
+              </div>
+            )}
+            {(projRes.data || []).map((p) => {
+              const cost = (costRes.data ?? []).find((c) => c.project_id === p.id);
+              return (
               <div key={p.id} className="p-4 sm:p-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <span className="font-mono text-xs font-semibold text-adx-gold">{p.code}</span>
                     <h3 className="text-sm font-bold text-adx-primary">{p.name}</h3>
                     <p className="font-mono text-[11px] text-adx-secondary">
-                      Budget INR {Number(p.budget_amount).toLocaleString("en-IN")} · Actual INR {Number(p.actual_cost).toLocaleString("en-IN")}
+                      Budget INR {Number(p.budget_amount).toLocaleString("en-IN")} · Committed INR {Number(cost?.total_committed_cost ?? p.actual_cost).toLocaleString("en-IN")}
+                      {cost ? ` · Variance ₹${cost.budget_variance} (${cost.projected_margin_pct}% margin)` : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void shareProjectTracker(p)}
+                      className="inline-flex items-center gap-1 rounded-[2px] border border-adx-gold/50 px-2 py-1 font-mono text-[10px] text-adx-gold hover:bg-adx-gold/15"
+                    >
+                      <Share2 className="h-3 w-3" /> Client Tracker
+                    </button>
                     <select
                       value={p.stage}
                       onChange={(e) => void advanceProject(p.id, e.target.value, Math.min(100, p.progress_pct + 15))}
@@ -221,7 +272,8 @@ export function ProjectsWorkspace() {
                   ))}
                 </div>
               </div>
-            ))}
+            );
+            })}
           </div>
         </div>
       )}

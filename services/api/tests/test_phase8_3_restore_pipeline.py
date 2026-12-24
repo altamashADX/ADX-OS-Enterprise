@@ -2190,7 +2190,7 @@ def test_phase8_3_3_7_migration_005_drift_and_grants_alignment() -> None:
 
     assert restore_postgres.TOOL_VERSION == "0.6.0-phase8.3.3.7"
     head_rev = _expected_alembic_head()
-    assert head_rev == "007"
+    assert head_rev == "008"
 
     exp = restore_postgres._resolve_schema_expectation(head_rev)
     model_tables = set(Base.metadata.tables.keys()) | {"alembic_version"}
@@ -2236,7 +2236,9 @@ def test_phase8_3_3_7_migration_005_drift_and_grants_alignment() -> None:
     assert len(exp_005.tables) == 15
     exp_006 = restore_postgres._resolve_schema_expectation("006")
     assert len(exp_006.tables) == 39
-    assert len(exp.tables) == 43
+    exp_007 = restore_postgres._resolve_schema_expectation("007")
+    assert len(exp_007.tables) == 43
+    assert len(exp.tables) == 44
 
 
 def test_phase8_3_3_7_docker_split_target_rejected_before_any_call(

@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +17,7 @@ from app.api.deps import (
     extract_client_ip,
     require_permissions,
 )
+from app.core.config import Settings, get_settings
 from app.db.session import get_db_session
 from app.models.crm_sales import (
     CrmActivity,
@@ -36,6 +38,7 @@ from app.schemas.erp import (
     OpportunityResponse,
     OpportunityUpdate,
 )
+from app.services.integrations import WhatsAppCloudService
 from app.services.rbac import AuthorizedPrincipal
 from app.services.rbac_governance import AuditRequestContext
 from app.services.shared_platform import SharedPlatformService, next_entity_code
@@ -629,3 +632,96 @@ async def create_activity(
     await db.commit()
     await db.refresh(row)
     return CrmActivityResponse.model_validate(row)
+
+
+class WhatsAppUpdateRequest(BaseModel):
+    phone: str | None = Field(default=None, max_length=40)
+    message: str = Field(min_length=2, max_length=1024)
+
+
+@router.post(
+    "/customers/{customer_id}/whatsapp",
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def send_customer_whatsapp_update(
+    request: Request,
+    customer_id: uuid.UUID,
+    payload: WhatsAppUpdateRequest,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("crm.client.update"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    org_id = authorized.principal.organisation.id
+    cust = (
+        await db.execute(
+            select(CustomerAccount).where(
+                CustomerAccount.organisation_id == org_id, CustomerAccount.id == customer_id
+            )
+        )
+    ).scalar_one_or_none()
+    if cust is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer account not found.")
+
+    target_phone = (payload.phone or "").strip()
+    if not target_phone:
+        contact = (
+            await db.execute(
+                select(CustomerContact)
+                .where(
+                    CustomerContact.organisation_id == org_id,
+                    CustomerContact.customer_id == cust.id,
+                    CustomerContact.phone.is_not(None),
+                )
+                .order_by(desc(CustomerContact.is_primary), CustomerContact.created_at)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        target_phone = (contact.phone or "").strip() if contact else ""
+    if not target_phone:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No phone number provided or saved on customer contacts.",
+        )
+
+    try:
+        dispatch_res = await WhatsAppCloudService.send_text_message(
+            settings=settings,
+            recipient_phone=target_phone,
+            message_text=payload.message.strip(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    activity = CrmActivity(
+        organisation_id=org_id,
+        customer_id=cust.id,
+        activity_type="follow_up",
+        subject=f"WhatsApp Update ({dispatch_res['status']})",
+        summary=payload.message.strip(),
+        outcome=str(dispatch_res["status"]),
+        logged_by_membership_id=authorized.principal.membership.id,
+        meta_json={"channel": "whatsapp"},
+    )
+    db.add(activity)
+    await db.flush()
+    ctx = _ctx(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=org_id,
+        actor_type="user",
+        actor_membership_id=authorized.principal.membership.id,
+        action="crm.whatsapp.recorded",
+        entity_type="customer_account",
+        entity_id=str(cust.id),
+        metadata={"status": dispatch_res["status"], "request_id": str(ctx.request_id)},
+    )
+    await SharedPlatformService.emit_outbox_event(
+        db,
+        organisation_id=org_id,
+        event_type="crm.whatsapp.recorded",
+        aggregate_type="customer_account",
+        aggregate_id=str(cust.id),
+        payload={"customer_code": cust.code, "status": dispatch_res["status"]},
+    )
+    await db.commit()
+    return {"activity_id": str(activity.id), **dispatch_res}
