@@ -22,10 +22,13 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 
 interface LiveEmployee {
   id: string;
+  membership_id: string | null;
   employee_code: string;
   full_name: string;
   designation: string;
   employment_type: string;
+  phone_masked: string | null;
+  skills: string[];
   shift_name: string;
   leave_balance_days: number;
   is_active: boolean;
@@ -71,6 +74,11 @@ export function WorkforceWorkspace() {
 
   const empRes = useLiveResource<LiveEmployee[]>("workforce/employees");
   const attRes = useLiveResource<LiveAttendance[]>("workforce/attendance");
+  const myProfRes = useLiveResource<LiveEmployee | null>("workforce/my-profile");
+
+  const [myPhone, setMyPhone] = useState<string | null>(null);
+  const [mySkillsText, setMySkillsText] = useState<string | null>(null);
+  const [mySaveMsg, setMySaveMsg] = useState<string | null>(null);
 
   const [fullName, setFullName] = useState("");
   const [designation, setDesignation] = useState("Site Fabrication Supervisor");
@@ -101,6 +109,34 @@ export function WorkforceWorkspace() {
     }
     setFullName("");
     await empRes.reload();
+  };
+
+  const saveMyProfile = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrMsg(null);
+    setMySaveMsg(null);
+    const curProf = myProfRes.data;
+    if (!curProf) return;
+    const nextPhone = myPhone !== null ? myPhone : (curProf.phone_masked ?? "");
+    const nextSkillsRaw =
+      mySkillsText !== null ? mySkillsText : curProf.skills.join(", ");
+    const nextSkills = nextSkillsRaw
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const res = await osApiFetch("workforce/my-profile", {
+      method: "PATCH",
+      body: JSON.stringify({
+        phone_masked: nextPhone.trim() || null,
+        skills: nextSkills,
+      }),
+    });
+    if (!res.ok) {
+      setErrMsg("Unable to update personal workforce profile.");
+      return;
+    }
+    setMySaveMsg("Self-onboarding profile saved.");
+    await Promise.all([myProfRes.reload(), empRes.reload()]);
   };
 
   const logAttendance = async (e: FormEvent) => {
@@ -309,6 +345,42 @@ export function WorkforceWorkspace() {
           </div>
 
           <div className="divide-y divide-adx-border lg:col-span-8">
+            {myProfRes.data && (
+              <form onSubmit={saveMyProfile} className="space-y-2.5 bg-adx-muted/30 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-gold">
+                    My Linked Workforce Profile · {myProfRes.data.employee_code}
+                  </p>
+                  <StatusBadge status="approved" label={myProfRes.data.designation} />
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    value={myPhone ?? myProfRes.data.phone_masked ?? ""}
+                    onChange={(e) => setMyPhone(e.target.value)}
+                    placeholder="Contact / Emergency Phone"
+                    className="rounded-[3px] border border-adx-border bg-adx-card px-2.5 py-1.5 text-xs text-adx-primary"
+                  />
+                  <input
+                    value={mySkillsText ?? myProfRes.data.skills.join(", ")}
+                    onChange={(e) => setMySkillsText(e.target.value)}
+                    placeholder="Skills (comma-separated)"
+                    className="rounded-[3px] border border-adx-border bg-adx-card px-2.5 py-1.5 text-xs text-adx-primary"
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="submit"
+                    className="rounded-[3px] border border-adx-gold/60 bg-adx-gold/15 px-3 py-1 font-mono text-[10px] uppercase text-adx-gold hover:bg-adx-gold/25"
+                  >
+                    Update My Profile
+                  </button>
+                  {mySaveMsg && (
+                    <span className="font-mono text-[10px] text-emerald-300">{mySaveMsg}</span>
+                  )}
+                </div>
+              </form>
+            )}
+
             <div>
               <div className="border-b border-adx-border px-5 py-3">
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-secondary">
@@ -321,10 +393,28 @@ export function WorkforceWorkspace() {
                     <div>
                       <p className="font-mono text-xs font-semibold text-adx-gold">
                         {emp.employee_code} · {emp.full_name}
+                        {emp.membership_id && (
+                          <span className="ml-2 rounded border border-emerald-500/40 bg-emerald-950/30 px-1.5 py-0.5 text-[9px] text-emerald-300">
+                            OS ACCOUNT LINKED
+                          </span>
+                        )}
                       </p>
                       <p className="text-xs text-adx-secondary">
                         {emp.designation} · {emp.shift_name}
+                        {emp.phone_masked ? ` · ${emp.phone_masked}` : ""}
                       </p>
+                      {emp.skills.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {emp.skills.map((skill) => (
+                            <span
+                              key={skill}
+                              className="rounded border border-adx-border bg-adx-bg px-1.5 py-0.5 font-mono text-[9px] text-adx-secondary"
+                            >
+                              {skill}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="text-right">
                       <StatusBadge status={emp.is_active ? "approved" : "on-hold"} label={emp.employment_type} />

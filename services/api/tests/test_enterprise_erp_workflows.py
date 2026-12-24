@@ -1003,9 +1003,15 @@ async def test_postgresql_rls_composite_fk_and_hardening_guards(
             assert inv_data["employee_code"].startswith("EMP-")
             assert inv_data["department_name"] == sales_dept["name"]
 
-            # Auto-created EmployeeProfile appears in Workforce roster
+            # Auto-created EmployeeProfile appears in Workforce roster and links membership_id
             emp_list = (await client.get("/api/v1/workforce/employees", headers=h)).json()
-            assert any(e["employee_code"] == inv_data["employee_code"] for e in emp_list)
+            created_emp = next(e for e in emp_list if e["employee_code"] == inv_data["employee_code"])
+            assert created_emp["membership_id"] == inv_data["membership_id"]
+
+            # SMTP test diagnostic fails cleanly with honest detail when SMTP_HOST is unset
+            smtp_diag = await client.post("/api/v1/integrations/test-smtp", headers=h, json={})
+            assert smtp_diag.status_code == 200
+            assert smtp_diag.json()["sent"] is False
 
             # Administrator allocates new department + Operations Manager admin role
             alloc_res = await client.patch(
@@ -1030,7 +1036,12 @@ async def test_postgresql_rls_composite_fk_and_hardening_guards(
             pw1 = "InvitedStaff#Pass123"
             act_res = await client.post(
                 "/api/v1/auth/reset-password",
-                json={"token": invite_token, "new_password": pw1},
+                json={
+                    "token": invite_token,
+                    "new_password": pw1,
+                    "phone": "+91 98300 11223",
+                    "skills": ["ACP Cladding", "Site Rigging"],
+                },
             )
             assert act_res.status_code == 200
 
@@ -1040,9 +1051,63 @@ async def test_postgresql_rls_composite_fk_and_hardening_guards(
             )
             assert staff_login1.status_code == 200
             staff_tok1 = staff_login1.json()["access_token"]
+            h_staff1 = {"Authorization": f"Bearer {staff_tok1}"}
             assert (
-                await client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {staff_tok1}"})
+                await client.get("/api/v1/auth/me", headers=h_staff1)
             ).status_code == 200
+
+            # Self-onboarding profile reflects invite contact & skills and can be updated cleanly
+            my_prof = await client.get("/api/v1/workforce/my-profile", headers=h_staff1)
+            assert my_prof.status_code == 200
+            assert my_prof.json()["phone_masked"] == "+91 98300 11223"
+            assert my_prof.json()["skills"] == ["ACP Cladding", "Site Rigging"]
+
+            my_prof_upd = await client.patch(
+                "/api/v1/workforce/my-profile",
+                headers=h_staff1,
+                json={"skills": ["ACP Cladding", "CNC Jali", "AutoCAD"]},
+            )
+            assert my_prof_upd.status_code == 200
+            assert "CNC Jali" in my_prof_upd.json()["skills"]
+
+            # 9. Multi-tenant SaaS provisioning creates an isolated second tenant with Owner invite
+            from app.services.org_provisioning import provision_client_organisation
+
+            async with get_session_factory()() as db:
+                prov = await provision_client_organisation(
+                    db,
+                    org_code="ACME",
+                    org_name="Acme Signcraft Ltd",
+                    owner_email="founder@acme.example",
+                    owner_full_name="Acme Founder",
+                    settings=get_settings(),
+                    initialize_starter=True,
+                )
+            assert prov.organisation_code == "ACME"
+            assert prov.departments_created == 8
+            assert prov.roles_created == 7
+            assert prov.permissions_mapped == 46
+
+            acme_tok = prov.activation_path.split("token=")[1].split("&")[0]
+            assert (
+                await client.post(
+                    "/api/v1/auth/reset-password",
+                    json={"token": acme_tok, "new_password": "AcmeFounder#Pass999"},
+                )
+            ).status_code == 200
+
+            acme_login = await client.post(
+                "/api/v1/auth/login",
+                json={"email": "founder@acme.example", "password": "AcmeFounder#Pass999"},
+            )
+            assert acme_login.status_code == 200
+            h_acme = {"Authorization": f"Bearer {acme_login.json()['access_token']}"}
+            acme_depts = (await client.get("/api/v1/admin/departments", headers=h_acme)).json()
+            assert len(acme_depts) == 8
+            # Verify strict tenant boundary: ACME cannot see ADG's QA_QC department or ADG staff
+            assert all(d["code"] != "QA_QC" for d in acme_depts)
+            acme_staff = (await client.get("/api/v1/workforce/employees", headers=h_acme)).json()
+            assert all(e["employee_code"] == "EMP-0001" for e in acme_staff)
 
             # Forgot password -> reset password -> old session token MUST return 401!
             forgot_res = await client.post(

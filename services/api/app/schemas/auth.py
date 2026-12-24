@@ -99,6 +99,8 @@ class ForgotPasswordResponse(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str = Field(min_length=20, max_length=256)
     new_password: str = Field(min_length=12, max_length=256)
+    phone: str | None = Field(default=None, max_length=40)
+    skills: list[str] | None = Field(default=None, max_length=20)
 
 
 class ChangePasswordRequest(BaseModel):

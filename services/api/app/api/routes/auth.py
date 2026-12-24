@@ -567,6 +567,8 @@ async def reset_password(
             raw_token=payload.token,
             new_password=payload.new_password,
             settings=settings,
+            phone=payload.phone,
+            skills=payload.skills,
         )
     except GovernanceValidationError as exc:
         raise HTTPException(

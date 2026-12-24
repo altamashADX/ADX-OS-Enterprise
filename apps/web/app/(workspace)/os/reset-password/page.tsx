@@ -15,6 +15,8 @@ function ResetPasswordForm() {
   const [token, setToken] = useState(initialToken);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [phone, setPhone] = useState("");
+  const [skillsInput, setSkillsInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
@@ -32,11 +34,20 @@ function ResetPasswordForm() {
     }
     setLoading(true);
     try {
+      const parsedSkills =
+        mode === "invite" && skillsInput.trim()
+          ? skillsInput
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined;
       const res = await osApiFetch("auth/reset-password", {
         method: "POST",
         body: JSON.stringify({
           token: token.trim(),
           new_password: newPassword,
+          ...(mode === "invite" && phone.trim() ? { phone: phone.trim() } : {}),
+          ...(parsedSkills && parsedSkills.length > 0 ? { skills: parsedSkills } : {}),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { detail?: string };
@@ -146,6 +157,47 @@ function ResetPasswordForm() {
                 className="w-full rounded-[3px] border border-adx-border bg-adx-bg px-3 py-2 text-sm text-adx-primary focus:border-adx-gold focus:outline-none"
               />
             </div>
+
+            {mode === "invite" && (
+              <div className="space-y-3 border-t border-adx-border pt-3">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-adx-gold">
+                  Staff Self-Onboarding Profile (Optional)
+                </p>
+                <div>
+                  <label
+                    htmlFor="invite-phone"
+                    className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-adx-secondary"
+                  >
+                    Work / Emergency Contact Phone
+                  </label>
+                  <input
+                    id="invite-phone"
+                    type="tel"
+                    maxLength={40}
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98XXX XXXXX"
+                    className="w-full rounded-[3px] border border-adx-border bg-adx-bg px-3 py-2 text-xs text-adx-primary focus:border-adx-gold focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="invite-skills"
+                    className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-adx-secondary"
+                  >
+                    Core Skills / Trades (comma-separated)
+                  </label>
+                  <input
+                    id="invite-skills"
+                    type="text"
+                    value={skillsInput}
+                    onChange={(e) => setSkillsInput(e.target.value)}
+                    placeholder="ACP Cladding, LED Signage, AutoCAD, Site Rigging"
+                    className="w-full rounded-[3px] border border-adx-border bg-adx-bg px-3 py-2 text-xs text-adx-primary focus:border-adx-gold focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
 
             {error && (
               <div

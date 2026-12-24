@@ -27,7 +27,12 @@ def inspect_integrations(settings: Settings) -> list[IntegrationAdapterState]:
     zoho_configured = bool(settings.ZOHO_CLIENT_ID)
     clickup_configured = bool(settings.CLICKUP_TEAM_ID)
     whatsapp_configured = bool(settings.WHATSAPP_PHONE_NUMBER_ID)
-    s3_configured = bool(settings.STORAGE_S3_BUCKET)
+    s3_configured = bool(
+        settings.STORAGE_S3_BUCKET
+        and settings.STORAGE_S3_ENDPOINT
+        and settings.STORAGE_S3_ACCESS_KEY_ID
+        and settings.STORAGE_S3_SECRET_ACCESS_KEY
+    )
 
     return [
         IntegrationAdapterState(
@@ -113,12 +118,19 @@ def inspect_integrations(settings: Settings) -> list[IntegrationAdapterState]:
             status="configured" if s3_configured else "not_configured",
             connected=False,
             summary=(
-                f"Configured bucket: {settings.STORAGE_S3_BUCKET}."
+                f"Configured bucket: {settings.STORAGE_S3_BUCKET} ({settings.STORAGE_S3_ENDPOINT})."
                 if s3_configured
-                else "Local SHA-256 controlled document store active; remote bucket requires S3/R2 env config."
+                else "Local SHA-256 controlled document store active; remote bucket requires S3/R2 credentials."
             ),
             missing_requirements=(
-                () if s3_configured else ("STORAGE_S3_BUCKET", "STORAGE_S3_ENDPOINT")
+                ()
+                if s3_configured
+                else (
+                    "STORAGE_S3_BUCKET",
+                    "STORAGE_S3_ENDPOINT",
+                    "STORAGE_S3_ACCESS_KEY_ID",
+                    "STORAGE_S3_SECRET_ACCESS_KEY",
+                )
             ),
             documentation_ref="docs/deployment/integrations-setup-guide.md#object-storage",
         ),

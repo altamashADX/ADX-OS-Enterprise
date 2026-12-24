@@ -1,0 +1,95 @@
+name: ADX OS Enterprise CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    name: Backend (FastAPI + Alembic + Pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: adx_os_user
+          POSTGRES_PASSWORD: ci_test_postgres_password
+          POSTGRES_DB: adx_os
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U adx_os_user -d adx_os"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/api/requirements.txt
+
+      - name: Install backend dependencies
+        working-directory: services/api
+        run: python -m pip install -r requirements.txt
+
+      - name: Check Alembic migration consistency & strict import
+        working-directory: services/api
+        env:
+          DATABASE_URL: postgresql+asyncpg://adx_os_user:ci_test_postgres_password@127.0.0.1:5432/adx_os
+          JWT_SECRET_KEY: ci-only-secret-key-with-at-least-32-characters-entropy
+        run: |
+          alembic upgrade head
+          alembic check
+          python -W error -c "import app.main"
+
+      - name: Run PostgreSQL-backed API & ERP workflow suite
+        working-directory: services/api
+        env:
+          DATABASE_URL: postgresql+asyncpg://adx_os_user:ci_test_postgres_password@127.0.0.1:5432/adx_os
+          JWT_SECRET_KEY: ci-only-secret-key-with-at-least-32-characters-entropy
+        run: pytest -q
+
+  frontend-web:
+    name: Frontend (ADX OS ERP Web)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Typecheck, Lint & Build apps/web
+        working-directory: apps/web
+        run: |
+          npm ci
+          npx next typegen
+          npx tsc --noEmit
+          npm run lint
+          npm run build
+
+  frontend-adxverse:
+    name: Frontend (ADXverse Domain Showcase)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/adxverse/package-lock.json
+      - name: Typecheck, Lint & Build apps/adxverse
+        working-directory: apps/adxverse
+        run: |
+          npm ci
+          npx next typegen
+          npx tsc --noEmit
+          npm run lint
+          npm run build

@@ -43,6 +43,9 @@ export function SettingsView() {
   const intRes = useLiveResource<{ adapters: IntegrationAdapter[] }>("integrations/status");
   const membRes = useLiveResource<MembershipChoice[]>("auth/memberships");
   const [switchStatus, setSwitchStatus] = useState<string | null>(null);
+  const [smtpTarget, setSmtpTarget] = useState("");
+  const [smtpResult, setSmtpResult] = useState<{ sent: boolean; detail: string } | null>(null);
+  const [smtpTesting, setSmtpTesting] = useState(false);
   const [curPw, setCurPw] = useState("");
   const [newPw, setNewPw] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
@@ -91,6 +94,37 @@ export function SettingsView() {
     }
     setSwitchStatus("Organisation session updated. Reloading workspace context...");
     window.location.reload();
+  };
+
+  const runSmtpTest = async (e: FormEvent) => {
+    e.preventDefault();
+    setSmtpTesting(true);
+    setSmtpResult(null);
+    try {
+      const res = await osApiFetch("integrations/test-smtp", {
+        method: "POST",
+        body: JSON.stringify({
+          recipient_email: smtpTarget.trim() || null,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        sent?: boolean;
+        detail?: string;
+      };
+      if (!res.ok) {
+        setSmtpResult({
+          sent: false,
+          detail: d.detail || "SMTP check denied or failed.",
+        });
+      } else {
+        setSmtpResult({
+          sent: Boolean(d.sent),
+          detail: d.detail || "SMTP diagnostic completed.",
+        });
+      }
+    } finally {
+      setSmtpTesting(false);
+    }
   };
 
   return (
@@ -337,25 +371,59 @@ export function SettingsView() {
         )}
 
         {!intRes.authRequired && intRes.data && (
-          <div className="grid grid-cols-1 gap-px bg-adx-border md:grid-cols-2 lg:grid-cols-3">
-            {intRes.data.adapters.map((a) => (
-              <div key={a.key} className="space-y-1.5 bg-adx-card p-4 sm:px-6">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-adx-primary">{a.name}</span>
-                  <StatusBadge
-                    status={a.connected ? "approved" : a.status === "xml_handoff_ready" ? "in-progress" : "pending"}
-                    label={a.status}
-                  />
+          <>
+            <div className="grid grid-cols-1 gap-px bg-adx-border md:grid-cols-2 lg:grid-cols-3">
+              {intRes.data.adapters.map((a) => (
+                <div key={a.key} className="space-y-1.5 bg-adx-card p-4 sm:px-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-adx-primary">{a.name}</span>
+                    <StatusBadge
+                      status={a.connected ? "approved" : a.status === "configured" ? "in-progress" : "pending"}
+                      label={a.status}
+                    />
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-adx-secondary">{a.summary}</p>
+                  {a.missing_requirements.length > 0 && (
+                    <p className="font-mono text-[10px] text-adx-secondary">
+                      Needs: {a.missing_requirements.join(", ")}
+                    </p>
+                  )}
                 </div>
-                <p className="text-[11px] leading-relaxed text-adx-secondary">{a.summary}</p>
-                {a.missing_requirements.length > 0 && (
-                  <p className="font-mono text-[10px] text-adx-secondary">
-                    Needs: {a.missing_requirements.join(", ")}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+
+            <form
+              onSubmit={runSmtpTest}
+              className="flex flex-wrap items-center gap-2 border-t border-adx-border bg-adx-bg/60 px-4 py-3 sm:px-6"
+            >
+              <span className="font-mono text-[10px] uppercase tracking-wider text-adx-gold">
+                SMTP Email Delivery Check
+              </span>
+              <input
+                type="email"
+                value={smtpTarget}
+                onChange={(e) => setSmtpTarget(e.target.value)}
+                placeholder="Recipient email (defaults to signed-in user)"
+                className="min-w-[240px] flex-1 rounded-[3px] border border-adx-border bg-adx-card px-2.5 py-1.5 text-xs text-adx-primary focus:border-adx-gold focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={smtpTesting}
+                className="rounded-[3px] border border-adx-gold/60 bg-adx-gold/15 px-3 py-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-adx-gold hover:bg-adx-gold/25 disabled:opacity-60"
+              >
+                {smtpTesting ? "Testing SMTP..." : "Send Test Email"}
+              </button>
+              {smtpResult && (
+                <span
+                  className={`w-full font-mono text-[11px] ${
+                    smtpResult.sent ? "text-emerald-300" : "text-amber-300"
+                  }`}
+                >
+                  {smtpResult.detail}
+                </span>
+              )}
+            </form>
+          </>
         )}
       </section>
 

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import Response
+from pydantic import BaseModel, EmailStr
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +19,7 @@ from app.api.deps import (
     require_permissions,
 )
 from app.core.config import Settings, get_settings
+from app.core.rate_limit import recovery_rate_limiter
 from app.db.session import get_db_session
 from app.models.finance_workforce import (
     ApprovalRequest,
@@ -49,8 +50,13 @@ from app.services.shared_platform import (
     initialize_adg_starter_workspace,
     next_entity_code,
 )
+from app.services.user_recovery import UserRecoveryService
 
 router = APIRouter(tags=["platform-shared"])
+
+
+class SmtpTestRequest(BaseModel):
+    recipient_email: EmailStr | None = None
 
 
 def _ctx(request: Request) -> AuditRequestContext:
@@ -173,13 +179,15 @@ async def download_controlled_document(
     if doc is None or not doc.storage_key:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
 
-    base_dir = Path(settings.DOCUMENTS_UPLOAD_DIR).resolve()
-    file_path = (base_dir / doc.storage_key).resolve()
-    if base_dir not in file_path.parents or not file_path.is_file():
+    raw_bytes = SharedPlatformService.read_controlled_file(
+        settings=settings,
+        storage_key=doc.storage_key,
+    )
+    if raw_bytes is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file unavailable.")
 
     return Response(
-        content=file_path.read_bytes(),
+        content=raw_bytes,
         media_type=doc.content_type or "application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{doc.original_filename or doc.code}"'},
     )
@@ -568,6 +576,52 @@ async def get_integrations_status(
             for a in adapters
         ]
     }
+
+
+@router.post(
+    "/integrations/test-smtp",
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def test_smtp_delivery(
+    request: Request,
+    payload: SmtpTestRequest,
+    authorized: Annotated[AuthorizedPrincipal, Depends(require_permissions("administration.organisation.update"))],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict[str, object]:
+    client_ip = extract_client_ip(request)
+    allowed, retry_after = await recovery_rate_limiter.check_and_record(
+        [f"smtp_test:org:{authorized.principal.organisation.id}:{client_ip or 'unknown'}"],
+        max_attempts=5,
+        window_seconds=300,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many SMTP diagnostic checks. Please wait before retrying.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    target = str(payload.recipient_email or authorized.principal.user.email)
+    sent, detail = await UserRecoveryService.send_test_email(
+        settings=settings,
+        recipient_email=target,
+    )
+    ctx = _ctx(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=authorized.principal.organisation.id,
+        actor_type="user",
+        actor_membership_id=authorized.principal.membership.id,
+        action="integrations.smtp.tested",
+        entity_type="integration",
+        entity_id="smtp",
+        request_id=ctx.request_id,
+        ip_address=ctx.ip_address,
+        user_agent=ctx.user_agent,
+        metadata={"sent": sent},
+    )
+    await db.commit()
+    return {"sent": sent, "detail": detail}
 
 
 @router.post(

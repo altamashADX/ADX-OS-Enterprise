@@ -77,7 +77,8 @@ class Settings(BaseSettings):
     CSRF_COOKIE_NAME: str = "adx_csrf_token"
     CSRF_HEADER_NAME: str = "X-CSRF-Token"
 
-    # Public enquiry & CMS configuration
+    # Public enquiry, invite origin & CMS configuration
+    PUBLIC_WEB_ORIGIN: str = "http://127.0.0.1:3002"
     PUBLIC_ENQUIRY_ORG_CODE: str = "ADG"
     ENQUIRY_RATE_LIMIT_MAX_ATTEMPTS: int = Field(default=6, ge=1, le=100)
     ENQUIRY_RATE_LIMIT_WINDOW_SECONDS: int = Field(default=300, ge=10, le=3600)
@@ -98,6 +99,10 @@ class Settings(BaseSettings):
     CLICKUP_TEAM_ID: str | None = None
     WHATSAPP_PHONE_NUMBER_ID: str | None = None
     STORAGE_S3_BUCKET: str | None = None
+    STORAGE_S3_ENDPOINT: str | None = None
+    STORAGE_S3_REGION: str = "auto"
+    STORAGE_S3_ACCESS_KEY_ID: str | None = None
+    STORAGE_S3_SECRET_ACCESS_KEY: str | None = None
     AI_PROVIDER_API_KEY: str | None = None
     AI_PROVIDER_MODEL: str = "adx-deterministic-v1"
 
@@ -116,6 +121,9 @@ class Settings(BaseSettings):
         "CLICKUP_TEAM_ID",
         "WHATSAPP_PHONE_NUMBER_ID",
         "STORAGE_S3_BUCKET",
+        "STORAGE_S3_ENDPOINT",
+        "STORAGE_S3_ACCESS_KEY_ID",
+        "STORAGE_S3_SECRET_ACCESS_KEY",
         "AI_PROVIDER_API_KEY",
         mode="before",
     )

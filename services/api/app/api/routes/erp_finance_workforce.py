@@ -18,6 +18,7 @@ from app.api.deps import (
     _parse_request_id,
     enforce_csrf_for_cookie_auth,
     extract_client_ip,
+    get_current_principal,
     require_permissions,
 )
 from app.db.session import get_db_session
@@ -48,6 +49,7 @@ from app.schemas.erp import (
     EmployeeResponse,
     FinanceRecordCreate,
     FinanceRecordResponse,
+    MyWorkforceProfileUpdate,
     PaymentAllocationRequest,
     TenderCreate,
     TenderResponse,
@@ -55,6 +57,7 @@ from app.schemas.erp import (
 )
 from app.services.costing import q2
 from app.services.integrations import render_tally_voucher_xml
+from app.services.membership import CurrentPrincipal
 from app.services.rbac import AuthorizedPrincipal
 from app.services.rbac_governance import AuditRequestContext
 from app.services.shared_platform import SharedPlatformService, next_entity_code
@@ -663,6 +666,73 @@ async def create_employee(
         actor_type="user",
         actor_membership_id=authorized.principal.membership.id,
         action="workforce.employee.created",
+        entity_type="employee_profile",
+        entity_id=str(emp.id),
+        metadata={"employee_code": emp.employee_code, "request_id": str(ctx.request_id)},
+    )
+    await db.commit()
+    await db.refresh(emp)
+    return EmployeeResponse.model_validate(emp)
+
+
+@router.get("/workforce/my-profile", response_model=EmployeeResponse | None)
+async def get_my_workforce_profile(
+    principal: Annotated[CurrentPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> EmployeeResponse | None:
+    """Return the signed-in user's own linked EmployeeProfile for the active organisation."""
+    emp = (
+        await db.execute(
+            select(EmployeeProfile).where(
+                EmployeeProfile.organisation_id == principal.organisation.id,
+                EmployeeProfile.membership_id == principal.membership.id,
+            )
+        )
+    ).scalar_one_or_none()
+    return EmployeeResponse.model_validate(emp) if emp is not None else None
+
+
+@router.patch(
+    "/workforce/my-profile",
+    response_model=EmployeeResponse,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+)
+async def update_my_workforce_profile(
+    request: Request,
+    payload: MyWorkforceProfileUpdate,
+    principal: Annotated[CurrentPrincipal, Depends(get_current_principal)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> EmployeeResponse:
+    """Allow an active employee to complete or update their own contact/skills onboarding."""
+    org_id = principal.organisation.id
+    emp = (
+        await db.execute(
+            select(EmployeeProfile)
+            .where(
+                EmployeeProfile.organisation_id == org_id,
+                EmployeeProfile.membership_id == principal.membership.id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if emp is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No linked employee roster profile exists for your membership.",
+        )
+
+    if "phone_masked" in payload.model_fields_set:
+        emp.phone_masked = payload.phone_masked.strip()[:40] if payload.phone_masked and payload.phone_masked.strip() else None
+    if "skills" in payload.model_fields_set and payload.skills is not None:
+        emp.skills = [s.strip()[:60] for s in payload.skills if isinstance(s, str) and s.strip()][:20]
+
+    ctx = _ctx(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=org_id,
+        actor_type="user",
+        actor_membership_id=principal.membership.id,
+        action="workforce.self_profile.updated",
         entity_type="employee_profile",
         entity_id=str(emp.id),
         metadata={"employee_code": emp.employee_code, "request_id": str(ctx.request_id)},

@@ -36,15 +36,27 @@
    ```
 6. After authenticating as Owner/Director, click **Initialize Starter Catalogs** in `/os/administration` (or call `POST /api/v1/workspace/initialize-starter`) to load starter Rate Library items and Automation Rules.
 
-## 4. Application Build & Launch
+## 4. Application Build, Reverse Proxy & Dual-Domain Launch
 
-Using `infrastructure/docker/docker-compose.prod.yml`:
+Using `infrastructure/docker/docker-compose.prod.yml` and `infrastructure/caddy/Caddyfile`:
 ```bash
 docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.prod up -d --build
 ```
-Place TLS termination (HTTPS) in front of `:3000` (and enforce strict `Host` and security headers). Do not expose PostgreSQL (`:5432`) publicly.
+The bundled Caddy proxy terminates automatic HTTPS for `adxverse.com` / `www.adxverse.com` (`adxverse:3003`, including `/adx-os`) and `os.adxverse.com` (`web:3000`). Do not expose PostgreSQL (`:5432`) or internal Uvicorn ports publicly.
 
-## 5. Health Checks, Logs & Monitoring
+## 5. Multi-Tenant Client Organisation Onboarding (SaaS Provisioning)
+
+To provision a new client organisation with isolated PostgreSQL RLS, 8 departments, 7 baseline roles, 46 permissions, starter catalogs, and an initial Owner invite link:
+```bash
+python -m app.cli.provision_organisation \
+  --code ACME \
+  --name "Acme Infrastructure Pvt Ltd" \
+  --owner-email founder@acme.example \
+  --owner-name "Acme Founder"
+```
+Verify outbound email delivery anytime from **System Settings → External Integrations → SMTP Email Delivery Check** (`POST /api/v1/integrations/test-smtp`).
+
+## 6. Health Checks, Logs & Monitoring
 
 - **Health endpoint**: `GET /api/v1/health` returns service identity and API version.
 - **Structured JSON logging**: `LOG_FORMAT=json` emits `request_id`, `organisation_id`, and `actor_membership_id` per request without logging passwords, tokens, or Authorization headers.

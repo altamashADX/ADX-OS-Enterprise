@@ -388,15 +388,79 @@ class SharedPlatformService:
 
         sha_hex = hashlib.sha256(data).hexdigest()
         rel_key = f"{organisation_id}/{secrets.token_hex(8)}_{safe_name}"
-        base_dir = Path(settings.DOCUMENTS_UPLOAD_DIR).resolve()
-        dest_path = (base_dir / rel_key).resolve()
-        if base_dir not in dest_path.parents:
-            raise ValueError("Resolved document path escapes storage root.")
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        dest_path.write_bytes(data)
+
+        if settings.STORAGE_S3_BUCKET:
+            if not (
+                settings.STORAGE_S3_ENDPOINT
+                and settings.STORAGE_S3_ACCESS_KEY_ID
+                and settings.STORAGE_S3_SECRET_ACCESS_KEY
+            ):
+                raise ValueError(
+                    "S3/R2 object storage is partially configured; missing endpoint or access credentials."
+                )
+            try:
+                import boto3  # type: ignore[import-not-found]
+            except ImportError as exc:
+                raise ValueError(
+                    "STORAGE_S3_BUCKET is set, but boto3 is not installed in the API environment."
+                ) from exc
+
+            client = boto3.client(
+                "s3",
+                endpoint_url=settings.STORAGE_S3_ENDPOINT,
+                region_name=settings.STORAGE_S3_REGION or "auto",
+                aws_access_key_id=settings.STORAGE_S3_ACCESS_KEY_ID,
+                aws_secret_access_key=settings.STORAGE_S3_SECRET_ACCESS_KEY,
+            )
+            client.put_object(
+                Bucket=settings.STORAGE_S3_BUCKET,
+                Key=rel_key,
+                Body=data,
+                ContentType=content_type or "application/octet-stream",
+                Metadata={"sha256": sha_hex, "organisation_id": str(organisation_id)},
+            )
+        else:
+            base_dir = Path(settings.DOCUMENTS_UPLOAD_DIR).resolve()
+            dest_path = (base_dir / rel_key).resolve()
+            if base_dir not in dest_path.parents:
+                raise ValueError("Resolved document path escapes storage root.")
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            dest_path.write_bytes(data)
 
         resolved_type = content_type or "application/octet-stream"
         return safe_name, rel_key, resolved_type, len(data), sha_hex  # type: ignore[return-value]
+
+    @staticmethod
+    def read_controlled_file(
+        *,
+        settings: Settings,
+        storage_key: str,
+    ) -> bytes | None:
+        """Load controlled document bytes from S3/R2 (if configured) or validated local disk."""
+        if settings.STORAGE_S3_BUCKET and settings.STORAGE_S3_ENDPOINT:
+            try:
+                import boto3  # type: ignore[import-not-found]
+            except ImportError:
+                boto3 = None
+            if boto3 is not None:
+                client = boto3.client(
+                    "s3",
+                    endpoint_url=settings.STORAGE_S3_ENDPOINT,
+                    region_name=settings.STORAGE_S3_REGION or "auto",
+                    aws_access_key_id=settings.STORAGE_S3_ACCESS_KEY_ID,
+                    aws_secret_access_key=settings.STORAGE_S3_SECRET_ACCESS_KEY,
+                )
+                try:
+                    obj = client.get_object(Bucket=settings.STORAGE_S3_BUCKET, Key=storage_key)
+                    return bytes(obj["Body"].read())
+                except Exception:
+                    return None
+
+        base_dir = Path(settings.DOCUMENTS_UPLOAD_DIR).resolve()
+        file_path = (base_dir / storage_key).resolve()
+        if base_dir not in file_path.parents or not file_path.is_file():
+            return None
+        return file_path.read_bytes()
 
 
 class OutboxService:

@@ -606,6 +606,7 @@ class EmployeeCreate(BaseModel):
 
 class EmployeeResponse(OrmBase):
     id: uuid.UUID
+    membership_id: uuid.UUID | None = None
     employee_code: str
     full_name: str
     designation: str
@@ -616,6 +617,11 @@ class EmployeeResponse(OrmBase):
     shift_name: str
     leave_balance_days: int
     is_active: bool
+
+
+class MyWorkforceProfileUpdate(BaseModel):
+    phone_masked: str | None = Field(default=None, max_length=40)
+    skills: list[str] | None = Field(default=None, max_length=20)
 
 
 class AttendanceCreate(BaseModel):

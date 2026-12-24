@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import secrets
@@ -9,6 +10,7 @@ import smtplib
 import uuid
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
+from html import escape as html_escape
 
 from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import select, update
@@ -55,6 +57,7 @@ def _send_token_email_sync(
     recipient_email: str,
     subject: str,
     body_text: str,
+    body_html: str | None = None,
 ) -> bool:
     if not settings.SMTP_HOST:
         return False
@@ -68,13 +71,26 @@ def _send_token_email_sync(
     msg["From"] = sender
     msg["To"] = recipient_email
     msg.set_content(body_text)
-    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as client:
-        if settings.SMTP_USE_TLS:
-            client.starttls()
-        if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
-            client.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
-        client.send_message(msg)
+    if body_html:
+        msg.add_alternative(body_html, subtype="html")
+    if settings.SMTP_PORT == 465:
+        with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as client:
+            if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
+                client.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+            client.send_message(msg)
+    else:
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as client:
+            if settings.SMTP_USE_TLS:
+                client.starttls()
+            if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
+                client.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+            client.send_message(msg)
     return True
+
+
+def _build_full_action_url(settings: Settings, relative_path: str) -> str:
+    origin = settings.PUBLIC_WEB_ORIGIN.rstrip("/")
+    return f"{origin}{relative_path}"
 
 
 class UserRecoveryService:
@@ -208,6 +224,7 @@ class UserRecoveryService:
             db.add(
                 EmployeeProfile(
                     organisation_id=org.id,
+                    membership_id=membership.id,
                     employee_code=employee_code,
                     full_name=cleaned_name,
                     designation=(job_title.strip() if job_title and job_title.strip() else role.name)[:120],
@@ -262,18 +279,32 @@ class UserRecoveryService:
         await db.commit()
 
         activation_path = f"/os/reset-password?token={raw_token}&mode=invite"
+        activation_url = _build_full_action_url(settings, activation_path)
         email_dispatched = False
         try:
-            email_dispatched = _send_token_email_sync(
+            body_html = (
+                f"<div style='font-family:Inter,Arial,sans-serif;background:#0d0d0d;color:#f5f5f5;padding:24px;border:1px solid #2a2a2a;'>"
+                f"<p style='color:#d4af37;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;margin:0 0 8px;'>ADX OS · {html_escape(org.code)}</p>"
+                f"<h2 style='margin:0 0 12px;font-size:18px;'>Staff Account Activation</h2>"
+                f"<p style='color:#b5b5b5;font-size:14px;line-height:1.5;'>Hello {html_escape(user.full_name)},</p>"
+                f"<p style='color:#b5b5b5;font-size:14px;line-height:1.5;'>You have been appointed to <strong>{html_escape(org.name)}</strong> with role <strong>{html_escape(role.name)}</strong>"
+                f"{f' ({html_escape(dept_name)})' if dept_name else ''}.</p>"
+                f"<p style='margin:20px 0;'><a href='{html_escape(activation_url)}' style='background:#d4af37;color:#090909;text-decoration:none;padding:10px 18px;font-weight:700;border-radius:3px;'>Activate &amp; Set Password</a></p>"
+                f"<p style='color:#8a8a8a;font-size:12px;'>Single-use link valid for 48 hours: {html_escape(activation_url)}</p>"
+                f"</div>"
+            )
+            email_dispatched = await asyncio.to_thread(
+                _send_token_email_sync,
                 settings=settings,
                 recipient_email=normalized_email,
                 subject=f"[{org.code}] ADX OS Account Activation Invite",
                 body_text=(
                     f"Hello {user.full_name},\n\n"
-                    f"You have been invited to ADX OS for {org.name} with role {role.name}.\n"
-                    f"Open this single-use link (valid for 48 hours) to set your password and activate access:\n"
-                    f"{activation_path}\n"
+                    f"You have been appointed to ADX OS for {org.name} with role {role.name}.\n"
+                    f"Open this single-use link (valid for 48 hours) to set your password and complete onboarding:\n"
+                    f"{activation_url}\n"
                 ),
+                body_html=body_html,
             )
         except Exception:
             logger.warning("invite.email_dispatch_failed", extra={"event": "invite.email_dispatch_failed"})
@@ -329,16 +360,26 @@ class UserRecoveryService:
         await db.commit()
 
         recovery_path = f"/os/reset-password?token={raw_token}&mode=reset"
+        recovery_url = _build_full_action_url(settings, recovery_path)
         dispatched = False
         try:
-            dispatched = _send_token_email_sync(
+            dispatched = await asyncio.to_thread(
+                _send_token_email_sync,
                 settings=settings,
                 recipient_email=normalized,
                 subject="[ADX OS] Password Reset Request",
                 body_text=(
                     f"Hello {user.full_name},\n\n"
                     f"A password reset was requested for your ADX OS account.\n"
-                    f"Use this single-use link (expires in 30 minutes):\n{recovery_path}\n"
+                    f"Use this single-use link (expires in 30 minutes):\n{recovery_url}\n"
+                ),
+                body_html=(
+                    f"<div style='font-family:Inter,Arial,sans-serif;background:#0d0d0d;color:#f5f5f5;padding:24px;border:1px solid #2a2a2a;'>"
+                    f"<p style='color:#d4af37;font-size:11px;letter-spacing:0.16em;text-transform:uppercase;margin:0 0 8px;'>ADX OS Security</p>"
+                    f"<h2 style='margin:0 0 12px;font-size:18px;'>Password Reset Request</h2>"
+                    f"<p style='color:#b5b5b5;font-size:14px;'>Hello {html_escape(user.full_name)}, use this single-use link (valid 30 minutes):</p>"
+                    f"<p style='margin:20px 0;'><a href='{html_escape(recovery_url)}' style='background:#d4af37;color:#090909;text-decoration:none;padding:10px 18px;font-weight:700;border-radius:3px;'>Reset Work Password</a></p>"
+                    f"<p style='color:#8a8a8a;font-size:12px;'>{html_escape(recovery_url)}</p></div>"
                 ),
             )
         except Exception:
@@ -412,12 +453,44 @@ class UserRecoveryService:
         }
 
     @staticmethod
+    async def send_test_email(
+        *,
+        settings: Settings,
+        recipient_email: str,
+    ) -> tuple[bool, str]:
+        if not settings.SMTP_HOST:
+            return False, "SMTP_HOST is not configured in backend environment."
+        try:
+            normalized = str(_EMAIL_ADAPTER.validate_python(recipient_email.strip().lower())).lower()
+        except ValidationError:
+            return False, "Invalid recipient email address."
+        try:
+            sent = await asyncio.to_thread(
+                _send_token_email_sync,
+                settings=settings,
+                recipient_email=normalized,
+                subject="[ADX OS] SMTP Diagnostics Check",
+                body_text=(
+                    f"SMTP diagnostic check succeeded from {settings.PUBLIC_WEB_ORIGIN}.\n"
+                    "ADX OS outbound activation and enquiry email dispatch is ready."
+                ),
+            )
+            if sent:
+                return True, f"Test email dispatched to {normalized} via {settings.SMTP_HOST}:{settings.SMTP_PORT}."
+            return False, "SMTP dispatch skipped because SMTP_HOST is empty."
+        except Exception as exc:
+            logger.warning("smtp.test_failed", extra={"event": "smtp.test_failed", "error_type": type(exc).__name__})
+            return False, f"SMTP connection error ({type(exc).__name__}). Verify host, port, TLS, and credentials."
+
+    @staticmethod
     async def consume_token_and_set_password(
         db: AsyncSession,
         *,
         raw_token: str,
         new_password: str,
         settings: Settings,
+        phone: str | None = None,
+        skills: list[str] | None = None,
     ) -> None:
         cleaned_token = raw_token.strip()
         if len(cleaned_token) < 20:
@@ -475,6 +548,39 @@ class UserRecoveryService:
                 membership.status = "active"
                 membership.joined_at = membership.joined_at or now
             if membership is not None:
+                clean_phone = phone.strip()[:40] if phone and phone.strip() else None
+                clean_skills = (
+                    [s.strip()[:60] for s in skills if isinstance(s, str) and s.strip()][:12]
+                    if skills is not None
+                    else None
+                )
+                if clean_phone is not None or clean_skills is not None:
+                    emp = (
+                        await db.execute(
+                            select(EmployeeProfile)
+                            .where(
+                                EmployeeProfile.organisation_id == rec.organisation_id,
+                                EmployeeProfile.membership_id == membership.id,
+                            )
+                            .with_for_update()
+                        )
+                    ).scalar_one_or_none()
+                    if emp is not None:
+                        if clean_phone is not None:
+                            emp.phone_masked = clean_phone
+                        if clean_skills is not None:
+                            emp.skills = clean_skills
+
+                if rec.purpose == "invite":
+                    await SharedPlatformService.create_notification(
+                        db,
+                        organisation_id=rec.organisation_id,
+                        category="workforce",
+                        title=f"Staff Activated: {user.full_name}",
+                        message=f"{user.email} completed invitation setup and is now active.",
+                        entity_type="organisation_membership",
+                        entity_id=str(membership.id),
+                    )
                 await AuditLogRepository.record_event(
                     db,
                     organisation_id=rec.organisation_id,
@@ -483,7 +589,10 @@ class UserRecoveryService:
                     action=f"auth.{rec.purpose}.completed",
                     entity_type="user",
                     entity_id=str(user.id),
-                    metadata={"purpose": rec.purpose},
+                    metadata={
+                        "purpose": rec.purpose,
+                        "onboarding_profile_updated": bool(clean_phone or clean_skills),
+                    },
                 )
 
         await db.commit()

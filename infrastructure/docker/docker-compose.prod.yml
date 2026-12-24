@@ -30,6 +30,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (adx_os_app runtime role)}
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set high-entropy JWT_SECRET_KEY}
       REFRESH_TOKEN_HMAC_SECRET: ${REFRESH_TOKEN_HMAC_SECRET:-}
+      PUBLIC_WEB_ORIGIN: ${PUBLIC_WEB_ORIGIN:-https://os.adxverse.com}
       CORS_ORIGINS: ${CORS_ORIGINS:?Set exact production origins JSON array}
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
@@ -43,10 +44,17 @@ services:
       CLICKUP_TEAM_ID: ${CLICKUP_TEAM_ID:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
       STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
+      STORAGE_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT:-}
+      STORAGE_S3_REGION: ${STORAGE_S3_REGION:-auto}
+      STORAGE_S3_ACCESS_KEY_ID: ${STORAGE_S3_ACCESS_KEY_ID:-}
+      STORAGE_S3_SECRET_ACCESS_KEY: ${STORAGE_S3_SECRET_ACCESS_KEY:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_USE_TLS: ${SMTP_USE_TLS:-true}
+      ENQUIRY_NOTIFICATION_FROM: ${ENQUIRY_NOTIFICATION_FROM:-}
+      ENQUIRY_NOTIFICATION_TO: ${ENQUIRY_NOTIFICATION_TO:-}
       AI_PROVIDER_API_KEY: ${AI_PROVIDER_API_KEY:-}
       AI_PROVIDER_MODEL: ${AI_PROVIDER_MODEL:-adx-deterministic-v1}
     volumes:
@@ -75,10 +83,42 @@ services:
     networks:
       - adx_internal
 
+  adxverse:
+    build:
+      context: ../../apps/adxverse
+      dockerfile: ../../infrastructure/docker/Dockerfile.adxverse
+    restart: unless-stopped
+    environment:
+      PORT: "3003"
+    ports:
+      - "127.0.0.1:3003:3003"
+    networks:
+      - adx_internal
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - web
+      - adxverse
+    environment:
+      CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-ops@adxverse.com}
+    volumes:
+      - ../caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - adx_caddy_data:/data
+      - adx_caddy_config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+    networks:
+      - adx_internal
+
 volumes:
   adx_os_pgdata:
   adx_os_documents:
   adx_os_enquiries:
+  adx_caddy_data:
+  adx_caddy_config:
 
 networks:
   adx_internal:
