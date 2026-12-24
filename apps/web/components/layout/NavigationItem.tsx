@@ -25,17 +25,17 @@ export function NavigationItem({
       aria-current={isActive ? "page" : undefined}
       title={compact ? `${module.navLabel} (${module.group})` : undefined}
       style={style}
-      className={`group relative flex items-center gap-3 rounded-[3px] border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-adx-gold ${
+      className={`group relative flex items-center gap-3 rounded-[6px] border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-adx-gold ${
         compact ? "justify-center px-2 py-2.5" : "px-3 py-2"
       } ${
         isActive
-          ? "border-adx-gold/35 bg-adx-muted font-medium text-adx-primary"
+          ? "border-[color-mix(in_srgb,var(--adx-olive)_55%,transparent)] bg-[color-mix(in_srgb,var(--adx-olive)_22%,transparent)] font-medium text-adx-primary"
           : "border-transparent text-adx-secondary hover:border-adx-border hover:bg-adx-hover/60 hover:text-adx-primary"
       }`}
     >
       {isActive && (
         <span
-          className="absolute inset-y-1 left-0 w-[2px] bg-adx-gold"
+          className="absolute inset-y-1.5 left-0 w-[3px] rounded-r bg-[var(--adx-olive)]"
           aria-hidden="true"
         />
       )}

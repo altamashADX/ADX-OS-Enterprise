@@ -196,22 +196,18 @@ export default function AdxOsPage() {
 
           <div className="mt-8 grid gap-12 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-8">
-              <div className="mb-5 inline-flex items-center gap-3 rounded-lg border border-[#D4AF37]/30 bg-[#141416]/85 px-3.5 py-2">
+              <div className="mb-5 inline-flex items-center gap-3 rounded-xl border border-[#B5A34A]/40 bg-[#0D0D0D]/90 px-3.5 py-2">
                 <svg viewBox="0 0 64 64" fill="none" className="h-9 w-9 shrink-0" aria-hidden>
-                  <path d="M16 4H48L60 16V48L48 60H16L4 48V16L16 4Z" fill="#0B0B0D" stroke="#D4AF37" strokeOpacity="0.85" strokeWidth="2.4" />
-                  <path d="M18.5 8.5H45.5L55.5 18.5V45.5L45.5 55.5H18.5L8.5 45.5V18.5L18.5 8.5Z" stroke="#342E20" strokeWidth="1.2" />
-                  <path d="M32 13L48 48H40.5L32 28.5L23.5 48H16L32 13Z" fill="#D4AF37" />
-                  <path d="M18.5 23H24L45.5 48H40L18.5 23Z" fill="#F2DC88" fillOpacity="0.92" />
-                  <path d="M45.5 23H40L18.5 48H24L45.5 23Z" fill="#F2DC88" fillOpacity="0.92" />
-                  <polygon points="32,30.5 37.5,36 32,41.5 26.5,36" fill="#09090B" stroke="#F7E7A9" strokeWidth="1.8" />
-                  <circle cx="32" cy="36" r="2.1" fill="#F7E7A9" />
+                  <rect x="2.5" y="2.5" width="59" height="59" rx="14" fill="#0D0D0D" stroke="#B5A34A" strokeOpacity="0.85" strokeWidth="2.2" />
+                  <path d="M22.5 49L42.8 16.5H50.2L30 49H22.5Z" fill="#B5A34A" />
+                  <path d="M12.2 49L25.4 20.6C27.4 16.4 33.4 16.4 35.4 20.6L49.2 49H40.4L30.4 27.6L20.8 49H12.2Z" fill="#F7F6EF" />
                 </svg>
                 <div>
-                  <p className="font-display text-xs uppercase tracking-[0.22em] text-[#E7C96D]">
-                    Proprietary ADXverse Platform · 17 Integrated Modules
+                  <p className="font-display text-xs uppercase tracking-[0.22em] text-[#CBB759]">
+                    ADX OS · Business Buddy · 17 Integrated Modules
                   </p>
-                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#9A9FA8]">
-                    ADX OS Enterprise Operating System
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#B9B7AA]">
+                    Plan. Track. Execute. Grow.
                   </p>
                 </div>
               </div>

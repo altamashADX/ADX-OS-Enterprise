@@ -390,13 +390,13 @@ export function CommandCentreView() {
           <div>
             <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em]">
               <span className="font-semibold text-adx-gold">
-                {BRAND_TOKENS.brand} Executive Cockpit
+                {BRAND_TOKENS.name} · {BRAND_TOKENS.brand}
               </span>
               <span className="text-adx-border" aria-hidden="true">
                 /
               </span>
               <span className="text-adx-secondary">
-                {BRAND_TOKENS.organisation}
+                {BRAND_TOKENS.tagline}
               </span>
             </div>
             <h2

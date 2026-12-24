@@ -3,7 +3,9 @@ import {
   DM_Mono,
   IBM_Plex_Mono,
   IBM_Plex_Sans,
+  Inter,
   Manrope,
+  Sora,
   Space_Grotesk,
 } from "next/font/google";
 import { ThemeProvider } from "@/components/theme/ThemeProvider";
@@ -45,6 +47,20 @@ const ibmPlexMono = IBM_Plex_Mono({
   variable: "--font-adx-mono",
   subsets: ["latin"],
   weight: ["400", "500", "600"],
+  display: "swap",
+});
+
+const sora = Sora({
+  variable: "--font-os-display",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
+});
+
+const inter = Inter({
+  variable: "--font-os-sans",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
   display: "swap",
 });
 
@@ -117,7 +133,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       data-theme={DEFAULT_THEME}
       suppressHydrationWarning
-      className={`${spaceGrotesk.variable} ${manrope.variable} ${dmMono.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable} dark h-full antialiased`}
+      className={`${spaceGrotesk.variable} ${manrope.variable} ${dmMono.variable} ${ibmPlexSans.variable} ${ibmPlexMono.variable} ${sora.variable} ${inter.variable} dark h-full antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />

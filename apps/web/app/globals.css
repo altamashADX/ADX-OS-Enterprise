@@ -4,32 +4,36 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --adx-bg: #0D0D0D;
-  --adx-sidebar: #141414;
-  --adx-card: #141414;
-  --adx-surface-muted: #1B1B1B;
-  --adx-surface-hover: #212121;
-  --adx-text-primary: #F5F5F5;
-  --adx-text-secondary: #B4B4B4;
-  --adx-border: #292929;
-  --adx-accent: #D4AF37;
+  --adx-sidebar: #11120F;
+  --adx-card: #151612;
+  --adx-surface-muted: #1D1F19;
+  --adx-surface-hover: #252720;
+  --adx-text-primary: #F7F6EF;
+  --adx-text-secondary: #B9B7AA;
+  --adx-border: #2B2D24;
+  --adx-accent: #B5A34A;
   --adx-accent-fg: #0D0D0D;
-  --adx-gold: #D4AF37;
+  --adx-gold: #CBB759;
+  --adx-olive: #556B2F;
+  --adx-beige: #E6E3D5;
   --adx-scrim: rgba(0, 0, 0, 0.78);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --adx-bg: #F7F7F6;
-  --adx-sidebar: #EFEFED;
+  --adx-bg: #F7F6EF;
+  --adx-sidebar: #EFECE1;
   --adx-card: #FFFFFF;
-  --adx-surface-muted: #F2F2F0;
-  --adx-surface-hover: #E7E7E4;
-  --adx-text-primary: #141414;
-  --adx-text-secondary: #484845;
-  --adx-border: #DCDCD8;
-  --adx-accent: #B38E22;
+  --adx-surface-muted: #E6E3D5;
+  --adx-surface-hover: #DEDAC8;
+  --adx-text-primary: #0D0D0D;
+  --adx-text-secondary: #48473F;
+  --adx-border: #D5D1C0;
+  --adx-accent: #9E8A31;
   --adx-accent-fg: #FFFFFF;
-  --adx-gold: #B38E22;
+  --adx-gold: #9E8A31;
+  --adx-olive: #556B2F;
+  --adx-beige: #E6E3D5;
   --adx-scrim: rgba(13, 13, 13, 0.5);
 }
 
@@ -248,11 +252,15 @@ body {
   border-color: color-mix(in srgb, var(--adx-gold) 42%, transparent);
 }
 
-/* Global ADX OS Workspace Typography Scale — Larger, Crisper & Easier to Scan */
+/* Global ADX OS Workspace Typography Scale — Sora (Display) + Inter (UI) */
 .adx-os-shell {
+  font-family: var(--font-os-sans), var(--font-adx-sans), ui-sans-serif, system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
+  background-image:
+    radial-gradient(64% 38% at 88% 0%, color-mix(in srgb, var(--adx-olive) 14%, transparent), transparent 70%),
+    radial-gradient(48% 30% at 14% 0%, color-mix(in srgb, var(--adx-gold) 8%, transparent), transparent 70%);
   --text-xs: 0.875rem;
   --text-xs--line-height: 1.45;
   --text-sm: 0.96875rem;
@@ -265,6 +273,14 @@ body {
   --text-xl--line-height: 1.3;
   --text-2xl: 1.75rem;
   --text-2xl--line-height: 1.25;
+}
+
+.adx-os-shell h1,
+.adx-os-shell h2,
+.adx-os-shell h3,
+.adx-os-shell .font-display {
+  font-family: var(--font-os-display), var(--font-os-sans), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.02em;
 }
 
 .adx-os-shell [class*="text-[8px]"],

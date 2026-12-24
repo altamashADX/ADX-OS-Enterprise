@@ -132,7 +132,7 @@ export function CommandBar() {
                 href="/os"
                 className="text-adx-gold transition-opacity hover:opacity-80"
               >
-                {BRAND_TOKENS.brand}
+                {BRAND_TOKENS.name}
               </Link>
             </li>
             <li className="hidden sm:inline" aria-hidden="true">
