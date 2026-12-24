@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 
-export const runtime = "nodejs";
-
 const UPSTREAM_TIMEOUT_MS = 15_000;
 
 export async function POST(request: NextRequest) {
