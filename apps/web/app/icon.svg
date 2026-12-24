@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="adxos-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#19191C"/>
+      <stop offset="100%" stop-color="#08080A"/>
+    </linearGradient>
+    <linearGradient id="adxos-gold" x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7E7A9"/>
+      <stop offset="48%" stop-color="#D4AF37"/>
+      <stop offset="100%" stop-color="#9A7618"/>
+    </linearGradient>
+    <linearGradient id="adxos-edge" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D4AF37" stop-opacity="0.75"/>
+      <stop offset="50%" stop-color="#3A3526"/>
+      <stop offset="100%" stop-color="#D4AF37" stop-opacity="0.5"/>
+    </linearGradient>
+  </defs>
+  <!-- Beveled Obsidian Shield -->
+  <path d="M16 4H48L60 16V48L48 60H16L4 48V16L16 4Z" fill="url(#adxos-bg)" stroke="url(#adxos-edge)" stroke-width="2.2"/>
+  <!-- Inner Precision Chamfer Frame -->
+  <path d="M18.5 8.5H45.5L55.5 18.5V45.5L45.5 55.5H18.5L8.5 45.5V18.5L18.5 8.5Z" stroke="#2B2922" stroke-width="1"/>
+  <!-- Sovereign Delta-X Architectural Monolith -->
+  <path d="M32 13L48 48H40.5L32 28.5L23.5 48H16L32 13Z" fill="url(#adxos-gold)"/>
+  <!-- Precision X Cross-Vector -->
+  <path d="M18.5 23L24 23L45.5 48H40L18.5 23Z" fill="url(#adxos-gold)" fill-opacity="0.92"/>
+  <path d="M45.5 23H40L18.5 48H24L45.5 23Z" fill="url(#adxos-gold)" fill-opacity="0.92"/>
+  <!-- Keystone Nexus Core -->
+  <polygon points="32,31 37,36 32,41 27,36" fill="#09090B" stroke="#F7E7A9" stroke-width="1.6"/>
+  <circle cx="32" cy="36" r="1.9" fill="#F7E7A9"/>
+</svg>

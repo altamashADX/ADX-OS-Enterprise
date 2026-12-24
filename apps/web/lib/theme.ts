@@ -42,7 +42,7 @@ export const THEME_PALETTES: Record<ThemeMode, ThemePalette> = {
 
 export const BRAND_TOKENS = {
   brand: "ADXverse",
-  fullBrand: "ALTAMASH DESIGNING XVERSE",
+  fullBrand: "ENTERPRISE OPERATING SYSTEM",
   name: "ADX OS",
   version: "0.1.0",
   organisation: "AD Graphics & Company",

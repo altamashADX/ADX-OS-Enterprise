@@ -165,17 +165,6 @@ export function buildLeadershipJsonLd() {
       },
       workLocation,
     },
-    {
-      "@context": "https://schema.org",
-      "@type": "Person",
-      "@id": `${SITE_URL}/#executive-director`,
-      name: ADG_BUSINESS.executiveDirector,
-      jobTitle: "Executive Director",
-      worksFor: {
-        "@id": ADG_BUSINESS.businessId,
-      },
-      workLocation,
-    },
   ];
 }
 

@@ -32,7 +32,7 @@
    ```
 5. Provision the initial Owner/Director **only once** via CLI (temporarily set `OWNER_BOOTSTRAP_ENABLED=true` for the single command, then immediately revert to `false`):
    ```bash
-   python -m app.cli.bootstrap_owner --email altamash@adxverse.com --full-name "Md Altamash Asgar"
+   python -m app.cli.bootstrap_owner --email owner@company.example --full-name "Organisation Owner"
    ```
 6. After authenticating as Owner/Director, click **Initialize Starter Catalogs** in `/os/administration` (or call `POST /api/v1/workspace/initialize-starter`) to load starter Rate Library items and Automation Rules.
 

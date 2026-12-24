@@ -1,7 +1,6 @@
-# AD Graphics & Company (ADG) — Digital Flagship & ADX OS
+# ADX OS — Enterprise Operating System & Digital Flagship
 
-**Canonical Repository:** `https://github.com/altamashADX/ADG-website.git`  
-**Production Domain:** `https://www.adgraphicscompany.com/`  
+**Production Ecosystem:** `ADX OS ERP + AD Graphics & Company`
 **Organisation:** AD Graphics & Company — Kolkata, West Bengal, India
 
 ---

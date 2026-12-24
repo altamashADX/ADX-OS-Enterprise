@@ -17,7 +17,6 @@ export const ADG_BUSINESS = {
   legalName: "AD Graphics & Company",
   shortName: "ADG",
   proprietor: "Md Asgar Ali",
-  executiveDirector: "Md Altamash Asgar",
   foundingDate: "2000",
   lineage: {
     rootsYear: "1986",

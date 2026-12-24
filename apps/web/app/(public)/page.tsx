@@ -673,7 +673,7 @@ export default function HomePage() {
                 ({ADG_BUSINESS.pressFeature.issue}) — tracing ADG&apos;s journey
                 from Kolkata large-format display roots in 1986 and Asgar
                 Printing (1992) to {ADG_BUSINESS.legalName} (est. 2000), led by{" "}
-                {ADG_BUSINESS.proprietor} &amp; {ADG_BUSINESS.executiveDirector}.
+                {ADG_BUSINESS.proprietor}.
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-3">

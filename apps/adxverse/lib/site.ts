@@ -80,8 +80,6 @@ export const ADXVERSE = {
       "https://wa.me/919330388612?text=Hello%20ADXverse%2C%20I%20would%20like%20to%20discuss%20a%20project.",
     publicEmail: "contact@adxverse.com",
     publicEmailHref: "mailto:contact@adxverse.com",
-    directEmail: "altamash@adxverse.com",
-    directEmailHref: "mailto:altamash@adxverse.com",
     address: {
       streetAddress: "170/1 AJC Bose Road",
       addressLocality: "Kolkata",
@@ -96,9 +94,7 @@ export const ADXVERSE = {
   },
   // Verified social URLs — populated from confirmed profiles and overridable via env.
   social: {
-    linkedin:
-      normalizeHttpsUrl(process.env.NEXT_PUBLIC_LINKEDIN_URL) ??
-      "https://www.linkedin.com/in/md-altamash-asgar/",
+    linkedin: normalizeHttpsUrl(process.env.NEXT_PUBLIC_LINKEDIN_URL),
     instagram:
       normalizeHttpsUrl(process.env.NEXT_PUBLIC_INSTAGRAM_URL) ??
       "https://www.instagram.com/official.adxverse/",

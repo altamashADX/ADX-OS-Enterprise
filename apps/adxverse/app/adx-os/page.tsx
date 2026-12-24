@@ -196,10 +196,26 @@ export default function AdxOsPage() {
 
           <div className="mt-8 grid gap-12 lg:grid-cols-12 lg:items-end">
             <div className="lg:col-span-8">
-              <p className="font-display text-xs uppercase tracking-[0.24em] text-[#E7C96D]">
-                Proprietary ADXverse Platform · 17 Integrated Modules
-              </p>
-              <h1 className="text-hero-gradient mt-4 text-4xl font-light leading-[1.06] tracking-[-0.02em] sm:text-5xl lg:text-6xl">
+              <div className="mb-5 inline-flex items-center gap-3 rounded-lg border border-[#D4AF37]/30 bg-[#141416]/85 px-3.5 py-2">
+                <svg viewBox="0 0 64 64" fill="none" className="h-9 w-9 shrink-0" aria-hidden>
+                  <path d="M16 4H48L60 16V48L48 60H16L4 48V16L16 4Z" fill="#0B0B0D" stroke="#D4AF37" strokeOpacity="0.85" strokeWidth="2.4" />
+                  <path d="M18.5 8.5H45.5L55.5 18.5V45.5L45.5 55.5H18.5L8.5 45.5V18.5L18.5 8.5Z" stroke="#342E20" strokeWidth="1.2" />
+                  <path d="M32 13L48 48H40.5L32 28.5L23.5 48H16L32 13Z" fill="#D4AF37" />
+                  <path d="M18.5 23H24L45.5 48H40L18.5 23Z" fill="#F2DC88" fillOpacity="0.92" />
+                  <path d="M45.5 23H40L18.5 48H24L45.5 23Z" fill="#F2DC88" fillOpacity="0.92" />
+                  <polygon points="32,30.5 37.5,36 32,41.5 26.5,36" fill="#09090B" stroke="#F7E7A9" strokeWidth="1.8" />
+                  <circle cx="32" cy="36" r="2.1" fill="#F7E7A9" />
+                </svg>
+                <div>
+                  <p className="font-display text-xs uppercase tracking-[0.22em] text-[#E7C96D]">
+                    Proprietary ADXverse Platform · 17 Integrated Modules
+                  </p>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#9A9FA8]">
+                    ADX OS Enterprise Operating System
+                  </p>
+                </div>
+              </div>
+              <h1 className="text-hero-gradient mt-2 text-4xl font-light leading-[1.06] tracking-[-0.02em] sm:text-5xl lg:text-6xl">
                 ADX OS — Engineered to run physical &amp; commercial operations.
               </h1>
               <p className="mt-6 max-w-2xl text-base leading-[1.75] text-[#C5C5C5]">

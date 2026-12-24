@@ -111,10 +111,6 @@ export default function AboutPage() {
                   studio is led by Founder &amp; Proprietor{" "}
                   <strong className="text-[#090909]">
                     {ADG_BUSINESS.proprietor}
-                  </strong>{" "}
-                  alongside Executive Director{" "}
-                  <strong className="text-[#090909]">
-                    {ADG_BUSINESS.executiveDirector}
                   </strong>
                   . Recognized in{" "}
                   <a

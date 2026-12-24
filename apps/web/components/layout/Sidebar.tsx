@@ -9,6 +9,7 @@ import {
   getModulesByGroup,
 } from "@/lib/modules";
 import { BRAND_TOKENS, KEYBOARD_SHORTCUTS } from "@/lib/theme";
+import { AdxOsLogo } from "@/components/brand/AdxOsLogo";
 import { useWorkspace } from "@/components/shell/WorkspaceContext";
 import { NavigationItem } from "./NavigationItem";
 
@@ -33,30 +34,9 @@ export function Sidebar() {
       <Link
         href="/os"
         onClick={closeMobile}
-        className="flex min-w-0 items-center gap-2.5 rounded-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-adx-gold"
+        className="flex min-w-0 items-center rounded-[3px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-adx-gold"
       >
-        <span
-          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-[3px] border border-adx-border bg-adx-bg font-mono text-[10px] font-bold tracking-[0.12em] text-adx-gold"
-          aria-hidden="true"
-        >
-          <span className="absolute inset-x-0 top-0 h-[2px] bg-adx-gold" />
-          ADX
-        </span>
-        {!compact && (
-          <span className="min-w-0">
-            <span className="flex items-center gap-1.5">
-              <span className="text-xs font-bold tracking-[0.06em] text-adx-primary">
-                {BRAND_TOKENS.name}
-              </span>
-              <span className="rounded-[2px] border border-adx-gold/35 bg-adx-muted px-1 py-0.5 font-mono text-[8px] font-semibold uppercase tracking-widest text-adx-gold">
-                {BRAND_TOKENS.brand}
-              </span>
-            </span>
-            <span className="mt-0.5 block truncate font-mono text-[8px] uppercase tracking-[0.14em] text-adx-secondary">
-              {BRAND_TOKENS.fullBrand}
-            </span>
-          </span>
-        )}
+        <AdxOsLogo size="sm" showWordmark={!compact} />
       </Link>
 
       {showCloseButton && (

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 64" fill="none">
+  <defs>
+    <linearGradient id="adxos-w-bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#19191C"/>
+      <stop offset="100%" stop-color="#08080A"/>
+    </linearGradient>
+    <linearGradient id="adxos-w-gold" x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F7E7A9"/>
+      <stop offset="48%" stop-color="#D4AF37"/>
+      <stop offset="100%" stop-color="#9A7618"/>
+    </linearGradient>
+  </defs>
+  <path d="M16 4H48L60 16V48L48 60H16L4 48V16L16 4Z" fill="url(#adxos-w-bg)" stroke="#D4AF37" stroke-opacity="0.65" stroke-width="2"/>
+  <path d="M18.5 8.5H45.5L55.5 18.5V45.5L45.5 55.5H18.5L8.5 45.5V18.5L18.5 8.5Z" stroke="#2B2922" stroke-width="1"/>
+  <path d="M32 13L48 48H40.5L32 28.5L23.5 48H16L32 13Z" fill="url(#adxos-w-gold)"/>
+  <path d="M18.5 23H24L45.5 48H40L18.5 23Z" fill="url(#adxos-w-gold)" fill-opacity="0.9"/>
+  <path d="M45.5 23H40L18.5 48H24L45.5 23Z" fill="url(#adxos-w-gold)" fill-opacity="0.9"/>
+  <polygon points="32,31 37,36 32,41 27,36" fill="#09090B" stroke="#F7E7A9" stroke-width="1.6"/>
+  <circle cx="32" cy="36" r="1.9" fill="#F7E7A9"/>
+  <text x="78" y="34" fill="#F5F5F5" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="2.5">ADX</text>
+  <text x="135" y="34" fill="#D4AF37" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="2.5">OS</text>
+  <text x="78" y="50" fill="#929292" font-family="monospace" font-size="8.5" font-weight="600" letter-spacing="2.2">ENTERPRISE OPERATING SYSTEM</text>
+</svg>

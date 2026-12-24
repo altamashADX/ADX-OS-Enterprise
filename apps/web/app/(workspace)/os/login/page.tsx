@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, Loader2, Lock } from "lucide-react";
 import { osApiFetch } from "@/lib/os-client";
 import { BRAND_TOKENS } from "@/lib/theme";
+import { AdxOsLogo } from "@/components/brand/AdxOsLogo";
 
 export default function OsLoginPage() {
   const router = useRouter();
@@ -45,9 +46,12 @@ export default function OsLoginPage() {
     <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md border border-adx-border bg-adx-card p-6 sm:p-8">
         <div className="border-b border-adx-border pb-4">
+          <div className="mb-3">
+            <AdxOsLogo size="md" />
+          </div>
           <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.18em] text-adx-gold">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{BRAND_TOKENS.name} · INTERNAL AUTHENTICATION</span>
+            <span>INTERNAL AUTHENTICATION</span>
           </div>
           <h1 className="mt-2 text-xl font-bold tracking-tight text-adx-primary">
             Sign in to {BRAND_TOKENS.organisation}

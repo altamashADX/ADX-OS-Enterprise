@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, Clock, FileCheck2, Loader2, XCircle } from "lucide-react";
+import { AdxOsLogo } from "@/components/brand/AdxOsLogo";
 
 interface PortalDossier {
   organisation_name: string;
@@ -149,9 +150,9 @@ export function ClientPortalView({ token }: { token: string }) {
     <div className="min-h-screen bg-[#090909] text-neutral-100">
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-10 sm:px-6">
         <header className="border border-neutral-800 bg-[#111111] p-6">
-          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#D4AF37]">
-            {dossier.organisation_name} · CLIENT PORTAL
-          </p>
+          <div className="mb-3">
+            <AdxOsLogo size="md" subtitle={dossier.organisation_name} badge="CLIENT PORTAL" />
+          </div>
           <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
             <h1 className="text-2xl font-bold">
               {dossier.portal_type === "quotation" && dossier.quotation

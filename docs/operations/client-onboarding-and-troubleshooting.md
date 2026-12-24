@@ -2,7 +2,7 @@
 
 ## 1. Day-One Client Onboarding Sequence (`AD Graphics & Company`)
 
-1. Sign in as Owner/Director (`altamash@adxverse.com`) at `/os/login`.
+1. Sign in as Owner/Director (`owner@company.example`) at `/os/login`.
 2. Navigate to `/os/administration` and click **Initialize Starter Catalogs** to load starter Fabrication & Signage Rate Library entries and default Automation Rules.
 3. Navigate to `/os/settings` and verify theme preference (`Dark Mode` default `#0D0D0D` / `#D4AF37`, or `Light Mode`) and inspect `External Integrations` status.
 4. Onboard staff accounts through administration governance workflows, assigning baseline roles (`OPERATIONS_MANAGER`, `SALES_EXECUTIVE`, `ESTIMATION_TEAM`, `ACCOUNTS`, `SITE_SUPERVISOR`, `FABRICATION_TEAM`) rather than granting `OWNER_DIRECTOR` broadly.

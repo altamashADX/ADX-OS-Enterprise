@@ -15,7 +15,6 @@ export async function GET() {
     "## Verified Company Details",
     `- Website: ${SITE_URL}/`,
     `- Founder & Proprietor: ${ADG_BUSINESS.proprietor}`,
-    `- Executive Director: ${ADG_BUSINESS.executiveDirector}`,
     `- Verified Lineage: Commercial roots in Kolkata since ${ADG_BUSINESS.lineage.rootsYear}; Asgar Printing established ${ADG_BUSINESS.lineage.asgarPrintingYear}; ${ADG_BUSINESS.legalName} established ${ADG_BUSINESS.lineage.adgEstablishedYear} (first office ${ADG_BUSINESS.lineage.firstOfficeYear}, expanded into full signage and brand environments in ${ADG_BUSINESS.lineage.expandedYear}).`,
     `- Third-Party Editorial Recognition: [${ADG_BUSINESS.pressFeature.recognition} — ${ADG_BUSINESS.pressFeature.publication} (${ADG_BUSINESS.pressFeature.issue})](${ADG_BUSINESS.pressFeature.url})`,
     `- Design Studio & Office: ${ADG_BUSINESS.office.full} (${ADG_BUSINESS.office.mapUrl})`,
