@@ -8,10 +8,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.organisation import Organisation
+from app.models.organisation import Department, Organisation
 from app.models.rbac import Permission, Role
 from app.models.session import UserSession
 from app.models.user import OrganisationMembership, User
@@ -20,7 +21,9 @@ from app.repositories.membership import MembershipRepository
 from app.repositories.rbac import RbacRepository
 from app.schemas.admin import (
     AssignRoleRequest,
+    DepartmentCreateRequest,
     MembershipAdminResponse,
+    MembershipAllocationUpdateRequest,
     MembershipRoleAssignmentResponse,
     MembershipRoleRemovalResponse,
     MembershipStatusUpdateRequest,
@@ -897,6 +900,181 @@ class RbacGovernanceService:
                     "previous_status": previous_status,
                     "new_status": new_status,
                     "reason": reason,
+                },
+            )
+            await db.commit()
+
+            refreshed = await MembershipRepository.get_for_organisation_by_id(
+                db,
+                organisation_id=org_id,
+                membership_id=target_membership.id,
+            )
+            assert refreshed is not None
+            return _to_membership_admin_response(refreshed)
+        except Exception:
+            await db.rollback()
+            raise
+
+    @staticmethod
+    async def list_departments(
+        db: AsyncSession,
+        *,
+        authorized: AuthorizedPrincipal,
+    ) -> list[DepartmentSummary]:
+        org_id = authorized.principal.organisation.id
+        rows = (
+            (
+                await db.execute(
+                    select(Department)
+                    .where(Department.organisation_id == org_id)
+                    .order_by(Department.code)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [
+            DepartmentSummary(id=d.id, code=d.code, name=d.name, is_active=d.is_active)
+            for d in rows
+        ]
+
+    @staticmethod
+    async def create_department(
+        db: AsyncSession,
+        *,
+        authorized: AuthorizedPrincipal,
+        payload: DepartmentCreateRequest,
+        audit_ctx: AuditRequestContext,
+    ) -> DepartmentSummary:
+        code = payload.code.strip().upper()
+        name = payload.name.strip()
+        if not re.match(r"^[A-Z0-9_]{2,24}$", code):
+            raise GovernanceValidationError(
+                "Department code must be 2-24 uppercase alphanumeric or underscore characters."
+            )
+        if len(name) < 2:
+            raise GovernanceValidationError("Department name is required.")
+
+        try:
+            actor = await RbacGovernanceService._lock_and_revalidate_actor(
+                db,
+                authorized=authorized,
+                required_permission="administration.role.manage",
+                audit_ctx=audit_ctx,
+            )
+            org_id = actor.principal.organisation.id
+
+            existing = (
+                await db.execute(
+                    select(Department).where(
+                        Department.organisation_id == org_id,
+                        Department.code == code,
+                    )
+                )
+            ).scalar_one_or_none()
+            if existing is not None:
+                raise GovernanceConflictError(f"Department code {code!r} already exists.")
+
+            dept = Department(
+                organisation_id=org_id,
+                code=code,
+                name=name,
+                is_active=True,
+            )
+            db.add(dept)
+            await db.flush()
+            await AuditLogRepository.record_event(
+                db,
+                organisation_id=org_id,
+                actor_type="user",
+                actor_membership_id=actor.principal.membership.id,
+                action="admin.department.created",
+                entity_type="department",
+                entity_id=str(dept.id),
+                request_id=audit_ctx.request_id,
+                ip_address=audit_ctx.ip_address,
+                user_agent=audit_ctx.user_agent,
+                metadata={"code": dept.code, "name": dept.name},
+            )
+            await db.commit()
+            return DepartmentSummary(id=dept.id, code=dept.code, name=dept.name, is_active=dept.is_active)
+        except Exception:
+            await db.rollback()
+            raise
+
+    @staticmethod
+    async def update_membership_allocation(
+        db: AsyncSession,
+        *,
+        authorized: AuthorizedPrincipal,
+        membership_id: uuid.UUID,
+        payload: MembershipAllocationUpdateRequest,
+        audit_ctx: AuditRequestContext,
+    ) -> MembershipAdminResponse:
+        try:
+            actor = await RbacGovernanceService._lock_and_revalidate_actor(
+                db,
+                authorized=authorized,
+                required_permission="administration.membership.manage",
+                audit_ctx=audit_ctx,
+            )
+            org_id = actor.principal.organisation.id
+
+            target_membership = await MembershipRepository.get_for_organisation_by_id(
+                db,
+                organisation_id=org_id,
+                membership_id=membership_id,
+            )
+            if target_membership is None:
+                raise GovernanceNotFoundError("Membership not found.")
+            if target_membership.status == "revoked":
+                raise GovernanceConflictError("Cannot modify a revoked membership.")
+
+            _, target_permissions = await RbacRepository.get_effective_roles_and_permissions(
+                db,
+                organisation_id=org_id,
+                membership_id=target_membership.id,
+            )
+            if not target_permissions.issubset(actor.permissions):
+                raise GovernancePermissionDeniedError(
+                    "Cannot modify allocation of a membership exceeding your permissions."
+                )
+
+            if "department_id" in payload.model_fields_set:
+                if payload.department_id is not None:
+                    dept = (
+                        await db.execute(
+                            select(Department).where(
+                                Department.organisation_id == org_id,
+                                Department.id == payload.department_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if dept is None or not dept.is_active:
+                        raise GovernanceNotFoundError(
+                            "Department not found or inactive in this organisation."
+                        )
+                target_membership.department_id = payload.department_id
+
+            if "job_title" in payload.model_fields_set:
+                target_membership.job_title = (
+                    payload.job_title.strip()[:120] if payload.job_title and payload.job_title.strip() else None
+                )
+
+            await AuditLogRepository.record_event(
+                db,
+                organisation_id=org_id,
+                actor_type="user",
+                actor_membership_id=actor.principal.membership.id,
+                action="admin.membership.allocated",
+                entity_type="organisation_membership",
+                entity_id=str(target_membership.id),
+                request_id=audit_ctx.request_id,
+                ip_address=audit_ctx.ip_address,
+                user_agent=audit_ctx.user_agent,
+                metadata={
+                    "department_id": str(target_membership.department_id) if target_membership.department_id else None,
+                    "job_title": target_membership.job_title,
                 },
             )
             await db.commit()

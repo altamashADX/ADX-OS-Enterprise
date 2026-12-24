@@ -119,6 +119,20 @@ class MembershipStatusUpdateRequest(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class MembershipAllocationUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: uuid.UUID | None = None
+    job_title: str | None = Field(default=None, max_length=120)
+
+
+class DepartmentCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=2, max_length=24)
+    name: str = Field(min_length=2, max_length=120)
+
+
 class InviteMemberRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -127,6 +141,9 @@ class InviteMemberRequest(BaseModel):
     role_id: uuid.UUID
     department_id: uuid.UUID | None = None
     job_title: str | None = Field(default=None, max_length=120)
+    create_employee_profile: bool = True
+    employment_type: Literal["full_time", "contract", "site_crew"] = "full_time"
+    shift_name: str = Field(default="General Shift (09:30-18:30)", max_length=80)
 
 
 class InviteMemberResponse(BaseModel):
@@ -135,6 +152,8 @@ class InviteMemberResponse(BaseModel):
     email: str
     full_name: str
     role_code: str
+    department_name: str | None = None
+    employee_code: str | None = None
     status: str
     activation_path: str
     expires_at: datetime

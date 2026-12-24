@@ -22,6 +22,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db.session import set_db_tenant_context
+from app.models.finance_workforce import EmployeeProfile
 from app.models.organisation import Department
 from app.models.platform_security import UserActionToken
 from app.models.rbac import Role, UserRole
@@ -36,8 +37,9 @@ from app.services.rbac_governance import (
     GovernanceNotFoundError,
     GovernancePermissionDeniedError,
     GovernanceValidationError,
+    RbacGovernanceService,
 )
-from app.services.shared_platform import SharedPlatformService
+from app.services.shared_platform import SharedPlatformService, next_entity_code
 
 logger = logging.getLogger("app.security")
 _EMAIL_ADAPTER = TypeAdapter(EmailStr)
@@ -90,9 +92,18 @@ class UserRecoveryService:
         job_title: str | None,
         audit_ctx: AuditRequestContext,
         settings: Settings,
+        create_employee_profile: bool = True,
+        employment_type: str = "full_time",
+        shift_name: str = "General Shift (09:30-18:30)",
     ) -> dict[str, object]:
-        org = authorized.principal.organisation
-        actor_id = authorized.principal.membership.id
+        actor = await RbacGovernanceService._lock_and_revalidate_actor(
+            db,
+            authorized=authorized,
+            required_permission="administration.membership.manage",
+            audit_ctx=audit_ctx,
+        )
+        org = actor.principal.organisation
+        actor_id = actor.principal.membership.id
         await set_db_tenant_context(db, org.id)
 
         try:
@@ -115,12 +126,13 @@ class UserRecoveryService:
         role_perms = await RbacRepository.get_role_permission_codes(
             db, organisation_id=org.id, role_id=role.id
         )
-        missing = role_perms - set(authorized.permissions)
+        missing = role_perms - set(actor.permissions)
         if missing:
             raise GovernancePermissionDeniedError(
                 "Cannot assign a role containing permissions you do not hold."
             )
 
+        dept_name: str | None = None
         if department_id is not None:
             dept = (
                 await db.execute(
@@ -130,8 +142,9 @@ class UserRecoveryService:
                     )
                 )
             ).scalar_one_or_none()
-            if dept is None:
-                raise GovernanceNotFoundError("Selected department does not exist in this organisation.")
+            if dept is None or not dept.is_active:
+                raise GovernanceNotFoundError("Selected department does not exist or is inactive in this organisation.")
+            dept_name = dept.name
 
         user = (
             await db.execute(select(User).where(User.email == normalized_email))
@@ -183,6 +196,28 @@ class UserRecoveryService:
             )
         )
 
+        employee_code: str | None = None
+        if create_employee_profile:
+            employee_code = await next_entity_code(
+                db,
+                model=EmployeeProfile,
+                code_col=EmployeeProfile.employee_code,
+                org_id=org.id,
+                prefix="EMP",
+            )
+            db.add(
+                EmployeeProfile(
+                    organisation_id=org.id,
+                    employee_code=employee_code,
+                    full_name=cleaned_name,
+                    designation=(job_title.strip() if job_title and job_title.strip() else role.name)[:120],
+                    employment_type=employment_type,
+                    department_id=department_id,
+                    shift_name=shift_name.strip()[:80] if shift_name and shift_name.strip() else "General Shift (09:30-18:30)",
+                    is_active=True,
+                )
+            )
+
         raw_token = secrets.token_urlsafe(36)
         token_rec = UserActionToken(
             user_id=user.id,
@@ -205,7 +240,12 @@ class UserRecoveryService:
             request_id=audit_ctx.request_id,
             ip_address=audit_ctx.ip_address,
             user_agent=audit_ctx.user_agent,
-            metadata={"role_code": role.code, "expires_hours": 48},
+            metadata={
+                "role_code": role.code,
+                "department_id": str(department_id) if department_id else None,
+                "employee_code": employee_code,
+                "expires_hours": 48,
+            },
         )
         await SharedPlatformService.emit_outbox_event(
             db,
@@ -213,7 +253,11 @@ class UserRecoveryService:
             event_type="admin.membership.invited",
             aggregate_type="organisation_membership",
             aggregate_id=str(membership.id),
-            payload={"role_code": role.code},
+            payload={
+                "role_code": role.code,
+                "department_id": str(department_id) if department_id else None,
+                "employee_code": employee_code,
+            },
         )
         await db.commit()
 
@@ -240,6 +284,8 @@ class UserRecoveryService:
             "email": normalized_email,
             "full_name": user.full_name,
             "role_code": role.code,
+            "department_name": dept_name,
+            "employee_code": employee_code,
             "status": membership.status,
             "activation_path": activation_path,
             "expires_at": token_rec.expires_at,

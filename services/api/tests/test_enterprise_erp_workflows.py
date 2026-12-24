@@ -968,9 +968,23 @@ async def test_postgresql_rls_composite_fk_and_hardening_guards(
                 )
                 assert hmac.compare_digest(sig, expected_sig)
 
-            # 8. Complete Admin Invite -> Activate -> Login -> Forgot Password -> Reset -> Old Session 401 -> Change Password
+            # 8. Complete Admin Department + Invite -> Workforce Roster -> Allocation -> Activate -> Login -> Reset -> Change Password
+            depts_res = await client.get("/api/v1/admin/departments", headers=h)
+            assert depts_res.status_code == 200
+            depts = depts_res.json()
+            assert len(depts) == 8
+            sales_dept = next(d for d in depts if d["code"] == "SALES")
+            qa_dept = await client.post(
+                "/api/v1/admin/departments",
+                headers=h,
+                json={"code": "QA_QC", "name": "Quality & Assurance"},
+            )
+            assert qa_dept.status_code == 201
+            qa_dept_id = qa_dept.json()["id"]
+
             roles = (await client.get("/api/v1/admin/roles", headers=h)).json()
             sales_role = next(r for r in roles if r["code"] == "SALES_EXECUTIVE")
+            ops_mgr_role = next(r for r in roles if r["code"] == "OPERATIONS_MANAGER")
             inv_user = await client.post(
                 "/api/v1/admin/users/invite",
                 headers=h,
@@ -978,11 +992,39 @@ async def test_postgresql_rls_composite_fk_and_hardening_guards(
                     "email": "staff.new@example.com",
                     "full_name": "Invited Sales Executive",
                     "role_id": sales_role["id"],
+                    "department_id": sales_dept["id"],
                     "job_title": "Senior Sales",
+                    "create_employee_profile": True,
+                    "employment_type": "site_crew",
                 },
             )
             assert inv_user.status_code == 201
-            act_path = inv_user.json()["activation_path"]
+            inv_data = inv_user.json()
+            assert inv_data["employee_code"].startswith("EMP-")
+            assert inv_data["department_name"] == sales_dept["name"]
+
+            # Auto-created EmployeeProfile appears in Workforce roster
+            emp_list = (await client.get("/api/v1/workforce/employees", headers=h)).json()
+            assert any(e["employee_code"] == inv_data["employee_code"] for e in emp_list)
+
+            # Administrator allocates new department + Operations Manager admin role
+            alloc_res = await client.patch(
+                f"/api/v1/admin/memberships/{inv_data['membership_id']}",
+                headers=h,
+                json={"department_id": qa_dept_id, "job_title": "QA & Sales Lead"},
+            )
+            assert alloc_res.status_code == 200
+            assert alloc_res.json()["department"]["code"] == "QA_QC"
+            assert alloc_res.json()["job_title"] == "QA & Sales Lead"
+
+            role_alloc = await client.post(
+                f"/api/v1/admin/memberships/{inv_data['membership_id']}/roles",
+                headers=h,
+                json={"role_id": ops_mgr_role["id"]},
+            )
+            assert role_alloc.status_code == 201
+
+            act_path = inv_data["activation_path"]
             invite_token = act_path.split("token=")[1].split("&")[0]
 
             pw1 = "InvitedStaff#Pass123"

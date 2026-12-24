@@ -221,7 +221,7 @@ export function CommandBar() {
               <span className="flex h-6 items-center justify-center rounded-[2px] border border-adx-gold/40 bg-adx-muted px-1.5 font-mono text-[10px] font-bold tracking-wider text-adx-gold">
                 {authUser.orgCode}
               </span>
-              <span className="hidden text-[11px] font-medium text-adx-primary 2xl:inline">
+              <span className="hidden text-[11px] font-medium text-adx-primary md:inline">
                 {authUser.fullName}
               </span>
             </div>

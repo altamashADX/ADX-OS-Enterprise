@@ -23,9 +23,11 @@ from app.models.platform_security import DomainOutboxEvent, WebhookEndpoint
 from app.repositories.audit_log import AuditLogRepository
 from app.schemas.admin import (
     AssignRoleRequest,
+    DepartmentCreateRequest,
     InviteMemberRequest,
     InviteMemberResponse,
     MembershipAdminResponse,
+    MembershipAllocationUpdateRequest,
     MembershipRoleAssignmentResponse,
     MembershipRoleRemovalResponse,
     MembershipStatusUpdateRequest,
@@ -41,6 +43,7 @@ from app.schemas.admin import (
     WebhookResponse,
 )
 from app.schemas.audit import AuditLogItemResponse, AuditLogListResponse
+from app.schemas.auth import DepartmentSummary
 from app.services.audit_log import (
     AuditLogAccessAuditError,
     AuditLogNotFoundError,
@@ -205,6 +208,48 @@ async def replace_role_permissions(
 
 
 @router.get(
+    "/departments",
+    response_model=list[DepartmentSummary],
+    summary="List departments within active organisation",
+)
+async def list_departments(
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.membership.read")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[DepartmentSummary]:
+    return await RbacGovernanceService.list_departments(db, authorized=authorized)
+
+
+@router.post(
+    "/departments",
+    response_model=DepartmentSummary,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+    summary="Create a new department in active organisation",
+)
+async def create_department(
+    request: Request,
+    payload: DepartmentCreateRequest,
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.role.manage")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> DepartmentSummary:
+    try:
+        return await RbacGovernanceService.create_department(
+            db,
+            authorized=authorized,
+            payload=payload,
+            audit_ctx=_build_audit_context(request),
+        )
+    except GovernanceError as exc:
+        raise _raise_http_for_governance_error(exc) from exc
+
+
+@router.get(
     "/memberships",
     response_model=list[MembershipAdminResponse],
     summary="List memberships and assigned roles for active organisation",
@@ -217,6 +262,34 @@ async def list_memberships(
     db: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> list[MembershipAdminResponse]:
     return await RbacGovernanceService.list_memberships(db, authorized=authorized)
+
+
+@router.patch(
+    "/memberships/{membership_id}",
+    response_model=MembershipAdminResponse,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+    summary="Allocate or update employee department and job title within active organisation",
+)
+async def update_membership_allocation(
+    request: Request,
+    membership_id: uuid.UUID,
+    payload: MembershipAllocationUpdateRequest,
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.membership.manage")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> MembershipAdminResponse:
+    try:
+        return await RbacGovernanceService.update_membership_allocation(
+            db,
+            authorized=authorized,
+            membership_id=membership_id,
+            payload=payload,
+            audit_ctx=_build_audit_context(request),
+        )
+    except GovernanceError as exc:
+        raise _raise_http_for_governance_error(exc) from exc
 
 
 @router.post(
@@ -415,6 +488,9 @@ async def invite_member(
             job_title=payload.job_title,
             audit_ctx=_build_audit_context(request),
             settings=settings,
+            create_employee_profile=payload.create_employee_profile,
+            employment_type=payload.employment_type,
+            shift_name=payload.shift_name,
         )
     except GovernanceError as exc:
         raise _raise_http_for_governance_error(exc) from exc
