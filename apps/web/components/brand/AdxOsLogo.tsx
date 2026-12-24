@@ -72,17 +72,17 @@ export function AdxOsLogo({
       {showWordmark && (
         <span className="min-w-0 text-left">
           <span className="flex items-center gap-1.5">
-            <span className="text-xs font-bold tracking-[0.08em] text-adx-primary">
+            <span className="text-sm font-bold tracking-[0.07em] text-adx-primary">
               ADX <span className="text-adx-gold">OS</span>
             </span>
             {badge && (
-              <span className="rounded-[2px] border border-adx-gold/35 bg-adx-muted px-1 py-0.5 font-mono text-[8px] font-semibold uppercase tracking-widest text-adx-gold">
+              <span className="rounded-[2px] border border-adx-gold/35 bg-adx-muted px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-widest text-adx-gold">
                 {badge}
               </span>
             )}
           </span>
           {subtitle && (
-            <span className="mt-0.5 block truncate font-mono text-[8px] uppercase tracking-[0.14em] text-adx-secondary">
+            <span className="mt-0.5 block truncate font-mono text-[8px] uppercase tracking-[0.05em] text-adx-secondary">
               {subtitle}
             </span>
           )}

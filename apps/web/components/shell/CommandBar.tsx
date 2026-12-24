@@ -87,7 +87,7 @@ export function CommandBar() {
   } = useWorkspace();
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-adx-border bg-adx-sidebar px-3 sm:px-5">
+    <header className="sticky top-0 z-30 flex h-15 shrink-0 items-center justify-between gap-3 border-b border-adx-border bg-adx-sidebar px-3.5 sm:px-6">
       {/* Left: Navigation toggle, Back context, Module breadcrumb */}
       <div className="flex min-w-0 items-center gap-2.5">
         <button
@@ -142,7 +142,7 @@ export function CommandBar() {
             <li className="hidden md:inline" aria-hidden="true">
               /
             </li>
-            <li className="truncate font-sans text-sm font-bold normal-case tracking-[-0.015em] text-adx-primary">
+            <li className="truncate font-sans text-base font-bold normal-case tracking-[-0.015em] text-adx-primary">
               {activeModule.name}
             </li>
             {inspectorRecord && (

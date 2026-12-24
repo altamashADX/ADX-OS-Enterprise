@@ -18,7 +18,7 @@ export function AppShell({ children }: AppShellProps) {
 
   if (isUnauthenticatedAuthRoute) {
     return (
-      <div className="min-h-screen w-full bg-adx-bg text-adx-primary">
+      <div className="adx-os-shell min-h-screen w-full bg-adx-bg text-adx-primary">
         {children}
       </div>
     );
@@ -26,7 +26,7 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <WorkspaceProvider>
-      <div className="flex min-h-screen w-full bg-adx-bg text-adx-primary">
+      <div className="adx-os-shell flex min-h-screen w-full bg-adx-bg text-adx-primary">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-[3px] focus:border focus:border-adx-gold focus:bg-adx-card focus:px-3 focus:py-2 focus:text-xs focus:font-medium focus:text-adx-primary"

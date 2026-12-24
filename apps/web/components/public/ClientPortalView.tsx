@@ -147,7 +147,7 @@ export function ClientPortalView({ token }: { token: string }) {
   }
 
   return (
-    <div className="min-h-screen bg-[#090909] text-neutral-100">
+    <div className="adx-os-shell min-h-screen bg-[#090909] text-neutral-100">
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-10 sm:px-6">
         <header className="border border-neutral-800 bg-[#111111] p-6">
           <div className="mb-3">

@@ -25,8 +25,8 @@ export function NavigationItem({
       aria-current={isActive ? "page" : undefined}
       title={compact ? `${module.navLabel} (${module.group})` : undefined}
       style={style}
-      className={`group relative flex items-center gap-2.5 rounded-[3px] border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-adx-gold ${
-        compact ? "justify-center px-2 py-2" : "px-2.5 py-1.5"
+      className={`group relative flex items-center gap-3 rounded-[3px] border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-adx-gold ${
+        compact ? "justify-center px-2 py-2.5" : "px-3 py-2"
       } ${
         isActive
           ? "border-adx-gold/35 bg-adx-muted font-medium text-adx-primary"
@@ -52,7 +52,7 @@ export function NavigationItem({
       />
 
       {!compact && (
-        <span className="truncate text-[13px] leading-none tracking-[-0.01em]">
+        <span className="truncate text-[13px] font-medium leading-snug tracking-[-0.01em]">
           {module.navLabel}
         </span>
       )}

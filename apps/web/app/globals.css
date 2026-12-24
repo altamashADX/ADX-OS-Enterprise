@@ -9,7 +9,7 @@
   --adx-surface-muted: #1B1B1B;
   --adx-surface-hover: #212121;
   --adx-text-primary: #F5F5F5;
-  --adx-text-secondary: #929292;
+  --adx-text-secondary: #B4B4B4;
   --adx-border: #292929;
   --adx-accent: #D4AF37;
   --adx-accent-fg: #0D0D0D;
@@ -25,7 +25,7 @@
   --adx-surface-muted: #F2F2F0;
   --adx-surface-hover: #E7E7E4;
   --adx-text-primary: #141414;
-  --adx-text-secondary: #5E5E5E;
+  --adx-text-secondary: #484845;
   --adx-border: #DCDCD8;
   --adx-accent: #B38E22;
   --adx-accent-fg: #FFFFFF;
@@ -246,6 +246,52 @@ body {
 .adx-gold-tint {
   background-color: color-mix(in srgb, var(--adx-gold) 10%, transparent);
   border-color: color-mix(in srgb, var(--adx-gold) 42%, transparent);
+}
+
+/* Global ADX OS Workspace Typography Scale — Larger, Crisper & Easier to Scan */
+.adx-os-shell {
+  font-size: 16px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.96875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 1.0625rem;
+  --text-base--line-height: 1.55;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.38;
+  --text-xl: 1.45rem;
+  --text-xl--line-height: 1.3;
+  --text-2xl: 1.75rem;
+  --text-2xl--line-height: 1.25;
+}
+
+.adx-os-shell [class*="text-[8px]"],
+.adx-os-shell [class*="text-[9px]"] {
+  font-size: 0.6875rem !important; /* 11px */
+  line-height: 1.35 !important;
+}
+
+.adx-os-shell [class*="text-[10px]"] {
+  font-size: 0.75rem !important; /* 12px */
+  line-height: 1.4 !important;
+}
+
+.adx-os-shell [class*="text-[11px]"] {
+  font-size: 0.8125rem !important; /* 13px */
+  line-height: 1.45 !important;
+}
+
+.adx-os-shell [class*="text-[13px]"] {
+  font-size: 0.90625rem !important; /* 14.5px */
+  line-height: 1.45 !important;
+}
+
+.adx-os-shell input,
+.adx-os-shell select,
+.adx-os-shell textarea {
+  font-size: 0.9375rem;
 }
 
 /* Precision scrollbars */

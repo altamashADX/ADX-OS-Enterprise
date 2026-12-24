@@ -27,8 +27,8 @@ export function Sidebar() {
 
   const renderBrandHeader = (compact: boolean, showCloseButton: boolean) => (
     <div
-      className={`flex h-14 shrink-0 items-center border-b border-adx-border bg-adx-sidebar ${
-        compact ? "justify-center px-2" : "justify-between px-3.5"
+      className={`flex h-15 shrink-0 items-center border-b border-adx-border bg-adx-sidebar ${
+        compact ? "justify-center px-2" : "justify-between px-4"
       }`}
     >
       <Link
@@ -155,7 +155,7 @@ export function Sidebar() {
       <aside
         aria-label="ADXverse Module Rail"
         className={`hidden md:sticky md:top-0 md:flex md:h-screen md:shrink-0 md:flex-col md:border-r md:border-adx-border md:bg-adx-sidebar transition-[width] duration-150 ${
-          sidebarCollapsed ? "md:w-[64px]" : "md:w-[236px]"
+          sidebarCollapsed ? "md:w-[68px]" : "md:w-[280px]"
         }`}
       >
         {renderBrandHeader(sidebarCollapsed, false)}
