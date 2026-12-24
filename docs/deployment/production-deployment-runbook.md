@@ -22,12 +22,15 @@ Run these commands from the repository root on the production host. They deliber
 
 ```bash
 COMPOSE="docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.prod"
+# Export only the migration URL needed by the one-off schema commands.
+export MIGRATION_DATABASE_URL="$(sed -n 's/^MIGRATION_DATABASE_URL=//p' .env.prod)"
+test -n "$MIGRATION_DATABASE_URL" || { echo "MIGRATION_DATABASE_URL is missing"; exit 1; }
 
 # Start only the database.
 $COMPOSE up -d postgres
 
 # Apply the current schema using the schema-owner URL.
-$COMPOSE run --rm --no-deps -e DATABASE_URL="${MIGRATION_DATABASE_URL}" --entrypoint alembic api upgrade head
+$COMPOSE run --rm --no-deps -e DATABASE_URL="$MIGRATION_DATABASE_URL" --entrypoint alembic api upgrade head
 $COMPOSE run --rm --no-deps -e DATABASE_URL="${MIGRATION_DATABASE_URL}" --entrypoint alembic api check
 
 # Seed the ADG foundation idempotently (organisation, departments, roles, permissions).
