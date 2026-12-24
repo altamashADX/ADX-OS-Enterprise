@@ -11,6 +11,10 @@ const nextConfig: NextConfig = {
     formats: ["image/avif", "image/webp"],
   },
   turbopack: {
+    resolveAlias: {
+      // The Node.js deployment uses FastAPI; Cloudflare Workers builds retain the native D1 binding.
+      "cloudflare:workers": "./lib/cloudflare-workers-node-stub.ts",
+    },
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],
