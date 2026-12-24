@@ -2,70 +2,100 @@
 
 ## 1. Architecture Summary
 
-- **Frontend**: `apps/web` (Next.js 16.5.1, React 19, Tailwind CSS 4) served via Node (`:3000`) behind a TLS reverse proxy (Caddy, Nginx, or Cloudflare Tunnel). Browser API traffic routes through `/api/os/[...path]` to the backend.
+- **Frontend**: `apps/web` (Next.js 16.5.1, React 19, Tailwind CSS 4) served via Node (`:3000`) behind Caddy TLS.
 - **Backend**: `services/api` (FastAPI, SQLAlchemy 2.x async, Alembic, Argon2id, PyJWT) served via Uvicorn (`:8000`).
-- **Database**: PostgreSQL 16 (`adx_os`) with separated roles:
-  - `adx_os_user` (schema owner used ONLY for Alembic migrations)
-  - `adx_os_app` (least-privilege DML runtime role; `INSERT, SELECT, UPDATE` without `DROP`/`TRUNCATE`, no `UPDATE/DELETE` on `audit_logs` or `inventory_movements`)
-  - `adx_os_backup` (read-only logical dump role)
+- **Database**: PostgreSQL 16 (`adx_os`) with separate schema-owner/migration and least-privilege runtime connections.
+- **Worker**: standalone automation/outbox loop (`python -m app.worker`).
 
 ## 2. Pre-Deployment Checklist
 
-1. Configure `.env.prod` from `infrastructure/docker/.env.prod.example` on the production host (never commit `.env*` to Git).
-2. Generate high-entropy secrets (`>= 32` characters, non-placeholder) for `JWT_SECRET_KEY` and PostgreSQL passwords.
-3. Confirm `ENVIRONMENT=production`, `COOKIE_SECURE=true`, `OWNER_BOOTSTRAP_ENABLED=false`, and `ENABLE_API_DOCS=false`.
-4. Confirm exact origin values in `CORS_ORIGINS` (wildcards are rejected by backend configuration validation).
+1. Configure `.env.prod` from `infrastructure/docker/.env.prod.example` on the production host. Keep it outside Git and restrict file permissions (for example, `chmod 600 .env.prod`).
+2. Generate unique high-entropy values for `POSTGRES_PASSWORD`, the `adx_os_app` password, and `JWT_SECRET_KEY`. Use a separate password for the migration and runtime database roles.
+3. Set `MIGRATION_DATABASE_URL` to the schema-owner connection and `DATABASE_URL` to the least-privilege `adx_os_app` connection.
+4. Confirm `ENVIRONMENT=production`, `COOKIE_SECURE=true`, `OWNER_BOOTSTRAP_ENABLED=false`, and `ENABLE_API_DOCS=false`.
+5. Confirm exact HTTPS origins in `CORS_ORIGINS`; do not use wildcards.
+6. Point only the `os.adxverse.com` DNS A/AAAA record to the production host. Do not change the existing `adxverse.com` or `www.adxverse.com` DNS/Cloudflare Workers deployment. Allow inbound TCP 80/443 only (plus restricted SSH); do not expose PostgreSQL or Uvicorn.
 
 ## 3. Database Provisioning, Migration & Seeding Sequence
 
-1. Start PostgreSQL and provision database roles using `infrastructure/docker/postgres-init-roles.sql` and `infrastructure/backup/postgres-backup-role.sql` (following `docs/database/runtime-role-transition.md` and `docs/database/backup-role-provisioning.md`).
-2. Take a pre-migration backup (`infrastructure/backup/backup_postgres.py`) if upgrading an existing environment.
-3. Run Alembic migrations using the schema-owner connection string (`adx_os_user`):
-   ```bash
-   alembic upgrade head
-   alembic check
-   ```
-   Expected head revision: `007`.
-4. Run idempotent foundation seeding (organisation `ADG`, 8 departments, 7 system roles, 46 permissions):
-   ```bash
-   python -m app.db.seed.foundation
-   ```
-5. Provision the initial Owner/Director **only once** via CLI (temporarily set `OWNER_BOOTSTRAP_ENABLED=true` for the single command, then immediately revert to `false`):
-   ```bash
-   python -m app.cli.bootstrap_owner --email owner@company.example --full-name "Organisation Owner"
-   ```
-6. After authenticating as Owner/Director, click **Initialize Starter Catalogs** in `/os/administration` (or call `POST /api/v1/workspace/initialize-starter`) to load starter Rate Library items and Automation Rules.
+Run these commands from the repository root on the production host. They deliberately start PostgreSQL first and run schema operations with the migration connection before starting API traffic.
 
-## 4. Application Build, Reverse Proxy & Dual-Domain Launch
-
-Using `infrastructure/docker/docker-compose.prod.yml` and `infrastructure/caddy/Caddyfile`:
 ```bash
-docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.prod up -d --build
+COMPOSE="docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.prod"
+# Export only the migration URL needed by the one-off schema commands.
+export MIGRATION_DATABASE_URL="$(sed -n 's/^MIGRATION_DATABASE_URL=//p' .env.prod)"
+test -n "$MIGRATION_DATABASE_URL" || { echo "MIGRATION_DATABASE_URL is missing"; exit 1; }
+
+# Start only the database.
+$COMPOSE up -d postgres
+
+# Apply the current schema using the schema-owner URL.
+$COMPOSE run --rm --no-deps -e DATABASE_URL="$MIGRATION_DATABASE_URL" --entrypoint alembic api upgrade head
+$COMPOSE run --rm --no-deps -e DATABASE_URL="$MIGRATION_DATABASE_URL" --entrypoint alembic api check
+
+# Seed the ADG foundation idempotently (organisation, departments, roles, permissions).
+$COMPOSE run --rm --no-deps -e DATABASE_URL="$MIGRATION_DATABASE_URL" --entrypoint python api -m app.db.seed.foundation
+
+# Create/refresh the least-privilege runtime role grants after migrations.
+$COMPOSE exec -T postgres psql -U adx_os_user -d adx_os < infrastructure/docker/postgres-init-roles.sql
 ```
-The bundled Caddy proxy terminates automatic HTTPS for `adxverse.com` / `www.adxverse.com` (`adxverse:3003`, including `/adx-os`) and `os.adxverse.com` (`web:3000`). Do not expose PostgreSQL (`:5432`) or internal Uvicorn ports publicly.
 
-## 5. Multi-Tenant Client Organisation Onboarding (SaaS Provisioning)
+Set a strong password for the runtime role using an interactive `psql` session (do not put it in shell history or SQL files):
 
-To provision a new client organisation with isolated PostgreSQL RLS, 8 departments, 7 baseline roles, 46 permissions, starter catalogs, and an initial Owner invite link:
+```bash
+$COMPOSE exec postgres psql -U adx_os_user -d adx_os
+```
+
+At the `psql` prompt run `\\password adx_os_app`, then quit. Update `DATABASE_URL` in the host-only `.env.prod` with that password and verify that it connects. The `MIGRATION_DATABASE_URL` remains separate and is not passed to long-running API/worker containers.
+
+If this is an existing database, take and verify a pre-migration backup before applying migrations.
+
+## 4. Initial Owner Bootstrap
+
+Provision the first Owner/Director exactly once after the schema and foundation data exist. Use the migration/schema-owner connection only for migrations and seeding; use the documented bootstrap CLI procedure with the runtime app connection for the application owner. Temporarily enable `OWNER_BOOTSTRAP_ENABLED=true` only for the one-off bootstrap command, then immediately restore it to `false`. Never leave owner bootstrap enabled in the running API service.
+
+```bash
+$COMPOSE run --rm --no-deps -e OWNER_BOOTSTRAP_ENABLED=true api python -m app.cli.bootstrap_owner --email owner@company.example --full-name "Organisation Owner"
+```
+
+After authenticating as Owner/Director, initialize starter catalogs in `/os/administration` and verify the initial owner can access only the intended organisation.
+
+## 5. Application Build, Reverse Proxy & Dual-Domain Launch
+
+Once migrations, role grants, and owner bootstrap are complete:
+
+```bash
+$COMPOSE up -d --build
+$COMPOSE ps
+$COMPOSE logs --tail=100 api web worker caddy
+```
+
+Caddy terminates HTTPS only for `os.adxverse.com` (`web:3000`). The public `adxverse.com` and `www.adxverse.com` website remains on its existing Cloudflare Workers deployment. PostgreSQL and Uvicorn are bound to loopback only. Confirm the API health endpoint through the internal network and the public OS sign-in page over HTTPS before inviting users.
+
+## 6. Multi-Tenant Client Organisation Onboarding
+
+Provision additional organisations only through the supported CLI after verifying the platform Owner workflow:
+
 ```bash
 python -m app.cli.provision_organisation \
   --code ACME \
   --name "Acme Infrastructure Pvt Ltd" \
   --owner-email founder@acme.example \
   --owner-name "Acme Founder"
-```
-Verify outbound email delivery anytime from **System Settings → External Integrations → SMTP Email Delivery Check** (`POST /api/v1/integrations/test-smtp`).
+``
 
-## 6. Health Checks, Logs & Monitoring
+Verify outbound email delivery before relying on invitation links. Keep SMTP credentials in the host-only environment file or a secret manager.
+
+## 7. Health Checks, Logs & Monitoring
 
 - **Health endpoint**: `GET /api/v1/health` returns service identity and API version.
-- **Structured JSON logging**: `LOG_FORMAT=json` emits `request_id`, `organisation_id`, and `actor_membership_id` per request without logging passwords, tokens, or Authorization headers.
-- **Audit immutability & RLS**: PostgreSQL triggers `trg_audit_logs_immutable` (`004`) and `trg_inventory_movements_immutable` (`007`) enforce append-only ledgers, while `FORCE ROW LEVEL SECURITY` (`007`) isolates every tenant table via transaction-local `app.organisation_id` session context.
+- **Structured JSON logging**: `LOG_FORMAT=json` emits request correlation and tenant/actor context without logging passwords, tokens, or Authorization headers.
+- **Security**: verify HTTPS redirects, secure cookies, CSRF checks, rate limits, tenant isolation, RBAC, and append-only audit/inventory ledgers in staging before production sign-off.
+- Configure uptime monitoring for both the public OS route and API health route; alert on failed health checks, repeated 5xx responses, disk pressure, and backup failures.
 
-## 6. Backup, Isolated Restore Verification & Rollback
+## 8. Backup, Restore Verification & Rollback
 
-1. **Automated encrypted backups**: Use `infrastructure/backup/backup_postgres.py` (uses `pg_dump -Fc` + `age` asymmetric public-key encryption + SHA-256 manifest). Retention target: 30 daily, 12 weekly, 12 monthly + pre-migration snapshots.
-2. **Restore verification**: Periodically verify backups into an isolated disposable target with `infrastructure/backup/restore_postgres.py` following `docs/database/restore-and-verification-runbook.md`.
-3. **Code/Migration rollback**:
-   - Stop `api` and `web` containers before downgrading schema.
-   - Roll back schema cleanly (`alembic downgrade 005` etc.) ONLY after verifying application version compatibility and taking a snapshot.
+1. Configure the encrypted backup tooling using `infrastructure/backup/.env.backup.example` and the separate backup role. Keep encryption identities and private keys outside the application host/repository.
+2. Run `infrastructure/backup/backup_postgres.py` on a defined schedule, store encrypted backups off-host, and verify SHA-256 manifests.
+3. Periodically restore into an isolated disposable database using `infrastructure/backup/restore_postgres.py`; a successful backup job alone is not proof of recoverability.
+4. Before upgrades, create and verify a pre-migration backup. Roll back application images first where schema compatibility permits. Never downgrade a production schema without a tested, version-specific recovery plan and a verified backup.

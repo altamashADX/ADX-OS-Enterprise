@@ -1,37 +1,24 @@
-# ADX OS + ADXverse Production Reverse Proxy (Caddy 2 with Automatic HTTPS)
-# Point DNS A/AAAA records for adxverse.com, www.adxverse.com, and os.adxverse.com to this host.
+# ADX OS only. The existing adxverse.com / www.adxverse.com website remains on Cloudflare Workers.
+# Point only the os.adxverse.com DNS A/AAAA record to this production host.
 
 {
-	email {$CADDY_ACME_EMAIL:ops@adxverse.com}
-}
-
-adxverse.com, www.adxverse.com {
-	encode gzip zstd
-
-	header {
-		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		-Server
-	}
-
-	reverse_proxy adxverse:3003
+  email {$CADDY_ACME_EMAIL:ops@adxverse.com}
 }
 
 os.adxverse.com {
-	encode gzip zstd
+  encode gzip zstd
 
-	request_body {
-		max_size 25MB
-	}
+  request_body {
+    max_size 25MB
+  }
 
-	header {
-		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		-Server
-	}
+  header {
+    Strict-Transport-Security "max-age=31536000"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+    -Server
+  }
 
-	reverse_proxy web:3000
+  reverse_proxy web:3000
 }

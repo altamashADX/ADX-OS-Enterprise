@@ -1,4 +1,5 @@
-# ADX OS Production Deployment Template (Non-executing template; configure .env.prod before use)
+# ADX OS Enterprise production stack.
+# Public adxverse.com remains deployed separately on Cloudflare Workers.
 services:
   postgres:
     image: postgres:16-alpine
@@ -113,24 +114,11 @@ services:
     networks:
       - adx_internal
 
-  adxverse:
-    build:
-      context: ../../apps/adxverse
-      dockerfile: ../../infrastructure/docker/Dockerfile.adxverse
-    restart: unless-stopped
-    environment:
-      PORT: "3003"
-    ports:
-      - "127.0.0.1:3003:3003"
-    networks:
-      - adx_internal
-
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
       - web
-      - adxverse
     environment:
       CADDY_ACME_EMAIL: ${CADDY_ACME_EMAIL:-ops@adxverse.com}
     volumes:
