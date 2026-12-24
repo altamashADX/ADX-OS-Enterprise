@@ -14,7 +14,7 @@
 3. Set `MIGRATION_DATABASE_URL` to the schema-owner connection and `DATABASE_URL` to the least-privilege `adx_os_app` connection.
 4. Confirm `ENVIRONMENT=production`, `COOKIE_SECURE=true`, `OWNER_BOOTSTRAP_ENABLED=false`, and `ENABLE_API_DOCS=false`.
 5. Confirm exact HTTPS origins in `CORS_ORIGINS`; do not use wildcards.
-6. Point DNS A/AAAA records for `adxverse.com`, `www.adxverse.com`, and `os.adxverse.com` to the production host. Allow inbound TCP 80/443 only (plus restricted SSH); do not expose PostgreSQL or Uvicorn.
+6. Point only the `os.adxverse.com` DNS A/AAAA record to the production host. Do not change the existing `adxverse.com` or `www.adxverse.com` DNS/Cloudflare Workers deployment. Allow inbound TCP 80/443 only (plus restricted SSH); do not expose PostgreSQL or Uvicorn.
 
 ## 3. Database Provisioning, Migration & Seeding Sequence
 
@@ -31,10 +31,10 @@ $COMPOSE up -d postgres
 
 # Apply the current schema using the schema-owner URL.
 $COMPOSE run --rm --no-deps -e DATABASE_URL="$MIGRATION_DATABASE_URL" --entrypoint alembic api upgrade head
-$COMPOSE run --rm --no-deps -e DATABASE_URL="${MIGRATION_DATABASE_URL}" --entrypoint alembic api check
+$COMPOSE run --rm --no-deps -e DATABASE_URL="$MIGRATION_DATABASE_URL" --entrypoint alembic api check
 
 # Seed the ADG foundation idempotently (organisation, departments, roles, permissions).
-$COMPOSE run --rm --no-deps -e DATABASE_URL="${MIGRATION_DATABASE_URL}" --entrypoint python api -m app.db.seed.foundation
+$COMPOSE run --rm --no-deps -e DATABASE_URL="$MIGRATION_DATABASE_URL" --entrypoint python api -m app.db.seed.foundation
 
 # Create/refresh the least-privilege runtime role grants after migrations.
 $COMPOSE exec -T postgres psql -U adx_os_user -d adx_os < infrastructure/docker/postgres-init-roles.sql
@@ -70,7 +70,7 @@ $COMPOSE ps
 $COMPOSE logs --tail=100 api web worker caddy
 ```
 
-Caddy terminates HTTPS for `adxverse.com` / `www.adxverse.com` (`adxverse:3003`) and `os.adxverse.com` (`web:3000`). PostgreSQL and Uvicorn are bound to loopback only. Confirm the API health endpoint through the internal network and the public OS sign-in page over HTTPS before inviting users.
+Caddy terminates HTTPS only for `os.adxverse.com` (`web:3000`). The public `adxverse.com` and `www.adxverse.com` website remains on its existing Cloudflare Workers deployment. PostgreSQL and Uvicorn are bound to loopback only. Confirm the API health endpoint through the internal network and the public OS sign-in page over HTTPS before inviting users.
 
 ## 6. Multi-Tenant Client Organisation Onboarding
 
