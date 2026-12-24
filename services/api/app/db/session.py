@@ -1,18 +1,87 @@
-"""Asynchronous SQLAlchemy engine, session factory, and FastAPI dependency."""
+"""Asynchronous SQLAlchemy engine, session factory, RLS tenant binding, and FastAPI dependency."""
 
+from __future__ import annotations
+
+import uuid
 from collections.abc import AsyncIterator
 
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
+@event.listens_for(Session, "after_begin")
+def _apply_pg_rls_context(session: Session, transaction: object, connection: object) -> None:
+    """Bind transaction-local PostgreSQL RLS GUCs on every transaction start.
+
+    Because `set_config(..., is_local=true)` expires automatically on COMMIT/ROLLBACK,
+    pooled connections never leak tenant or user context across requests, while
+    post-commit `db.refresh()` or multi-step statements retain their bound context.
+    """
+    org_id = session.info.get("organisation_id")
+    user_id = session.info.get("user_id")
+    if org_id is not None:
+        connection.execute(  # type: ignore[attr-defined]
+            text("SELECT set_config('app.organisation_id', :org_id, true)"),
+            {"org_id": str(org_id)},
+        )
+    if user_id is not None:
+        connection.execute(  # type: ignore[attr-defined]
+            text("SELECT set_config('app.user_id', :user_id, true)"),
+            {"user_id": str(user_id)},
+        )
+
+
+async def set_db_tenant_context(
+    session: AsyncSession,
+    organisation_id: uuid.UUID,
+) -> None:
+    """Bind active organisation UUID onto both session.info and current PG transaction."""
+    org_str = str(organisation_id)
+    info = getattr(session, "info", None)
+    if isinstance(info, dict):
+        info["organisation_id"] = org_str
+    in_tx = getattr(session, "in_transaction", None)
+    if callable(in_tx) and in_tx():
+        await session.execute(
+            text("SELECT set_config('app.organisation_id', :org_id, true)"),
+            {"org_id": org_str},
+        )
+
+
+async def set_db_user_context(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+) -> None:
+    """Bind authenticated user UUID onto session.info and current PG transaction."""
+    user_str = str(user_id)
+    info = getattr(session, "info", None)
+    if isinstance(info, dict):
+        info["user_id"] = user_str
+    in_tx = getattr(session, "in_transaction", None)
+    if callable(in_tx) and in_tx():
+        await session.execute(
+            text("SELECT set_config('app.user_id', :user_id, true)"),
+            {"user_id": user_str},
+        )
+
+
+def clear_db_tenant_context(session: AsyncSession) -> None:
+    """Clear bound RLS context keys from session.info."""
+    info = getattr(session, "info", None)
+    if isinstance(info, dict):
+        info.pop("organisation_id", None)
+        info.pop("user_id", None)
 
 
 def get_async_engine() -> AsyncEngine:
@@ -62,6 +131,7 @@ async def get_db_session() -> AsyncIterator[AsyncSession]:
             await session.rollback()
             raise
         finally:
+            clear_db_tenant_context(session)
             await session.close()
 
 

@@ -1,0 +1,85 @@
+# ADX OS Production Deployment Template (Non-executing template; configure .env.prod before use)
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - adx_os_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - adx_internal
+
+  api:
+    build:
+      context: ../../services/api
+      dockerfile: ../../infrastructure/docker/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (adx_os_app runtime role)}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set high-entropy JWT_SECRET_KEY}
+      REFRESH_TOKEN_HMAC_SECRET: ${REFRESH_TOKEN_HMAC_SECRET:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Set exact production origins JSON array}
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      COOKIE_SAMESITE: ${COOKIE_SAMESITE:-lax}
+      COOKIE_SECURE: "true"
+      OWNER_BOOTSTRAP_ENABLED: "false"
+      ENABLE_API_DOCS: "false"
+      DOCUMENTS_UPLOAD_DIR: /var/lib/adx-os/documents
+      ENQUIRY_UPLOAD_DIR: /var/lib/adx-os/enquiries
+      TALLY_ENDPOINT_URL: ${TALLY_ENDPOINT_URL:-}
+      ZOHO_CLIENT_ID: ${ZOHO_CLIENT_ID:-}
+      CLICKUP_TEAM_ID: ${CLICKUP_TEAM_ID:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      AI_PROVIDER_API_KEY: ${AI_PROVIDER_API_KEY:-}
+      AI_PROVIDER_MODEL: ${AI_PROVIDER_MODEL:-adx-deterministic-v1}
+    volumes:
+      - adx_os_documents:/var/lib/adx-os/documents
+      - adx_os_enquiries:/var/lib/adx-os/enquiries
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - adx_internal
+
+  web:
+    build:
+      context: ../../apps/web
+      dockerfile: ../../infrastructure/docker/Dockerfile.web
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://api:8000/api/v1
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      ADX_API_INTERNAL_URL: http://api:8000/api/v1
+      API_BASE_URL: http://api:8000/api/v1
+      NEXT_PUBLIC_API_BASE_URL: http://api:8000/api/v1
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - adx_internal
+
+volumes:
+  adx_os_pgdata:
+  adx_os_documents:
+  adx_os_enquiries:
+
+networks:
+  adx_internal:
+    driver: bridge

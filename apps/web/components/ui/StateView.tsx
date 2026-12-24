@@ -67,7 +67,7 @@ export function StateView({
             </p>
             <p className="mt-1 text-xs leading-relaxed text-adx-secondary">
               {description ??
-                "Simulated error state. Live backend services are not connected in this frontend foundation."}
+                "Workspace feed unavailable. Verify network connectivity or backend API health and retry."}
             </p>
           </div>
         </div>

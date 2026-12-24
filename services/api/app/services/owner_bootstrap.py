@@ -19,6 +19,7 @@ from app.core.security import (
     validate_password_policy,
 )
 from app.db.seed.catalog import GLOBAL_PERMISSIONS, INITIAL_ORGANISATION
+from app.db.session import set_db_tenant_context
 from app.models.audit import AuditLog
 from app.models.organisation import Organisation
 from app.models.rbac import Role, UserRole
@@ -148,6 +149,8 @@ class OwnerBootstrapService:
                 raise BootstrapPrerequisiteError(
                     "Initial organisation 'ADG' is missing or inactive."
                 )
+
+            await set_db_tenant_context(db, org.id)
 
             # Permanent one-time seal: reject even if prior Owner memberships/roles were revoked
             existing_bootstrap_audit = (

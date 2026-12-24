@@ -14,7 +14,7 @@ from app.db.seed.catalog import (
     GLOBAL_PERMISSIONS,
     INITIAL_ORGANISATION,
 )
-from app.db.session import dispose_engine, get_session_factory
+from app.db.session import dispose_engine, get_session_factory, set_db_tenant_context
 from app.models.organisation import Department, Organisation
 from app.models.rbac import Permission, Role, RolePermission
 from app.repositories.audit_log import AuditLogRepository
@@ -209,6 +209,7 @@ async def seed_foundation(session: AsyncSession) -> SeedReport:
     skipped = EntitySeedCounts()
 
     org = await _ensure_initial_organisation(session, created, skipped)
+    await set_db_tenant_context(session, org.id)
     await _ensure_departments(session, org, created, skipped)
     roles_by_code = await _ensure_roles(session, org, created, skipped)
     permissions = await _ensure_global_permissions(session, created, skipped)

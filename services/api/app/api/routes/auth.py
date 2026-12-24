@@ -16,18 +16,22 @@ from app.api.deps import (
     get_current_principal,
 )
 from app.core.config import Settings, get_settings
-from app.core.rate_limit import login_rate_limiter, refresh_rate_limiter
+from app.core.rate_limit import login_rate_limiter, recovery_rate_limiter, refresh_rate_limiter
 from app.db.session import get_db_session
 from app.models.session import UserSession
 from app.models.user import OrganisationMembership, User
 from app.schemas.auth import (
+    ChangePasswordRequest,
     DepartmentSummary,
     EffectivePermissionsResponse,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
     LoginRequest,
     LogoutResponse,
     MembershipContextResponse,
     OrganisationSummary,
     RefreshRequest,
+    ResetPasswordRequest,
     SelectOrganisationRequest,
     SessionInfoResponse,
     TokenResponse,
@@ -45,6 +49,8 @@ from app.services.membership import (
     MembershipService,
 )
 from app.services.rbac import RbacService
+from app.services.rbac_governance import GovernanceValidationError
+from app.services.user_recovery import UserRecoveryService
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 security_logger = logging.getLogger("app.security")
@@ -486,4 +492,124 @@ async def get_effective_permissions(
         membership_id=authorized.principal.membership.id,
         roles=list(authorized.roles),
         permissions=sorted(authorized.permissions),
+    )
+
+
+@router.post(
+    "/forgot-password",
+    response_model=ForgotPasswordResponse,
+    summary="Request password reset link for an active account",
+)
+async def forgot_password(
+    request: Request,
+    payload: ForgotPasswordRequest,
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ForgotPasswordResponse:
+    client_ip = extract_client_ip(request)
+    allowed, retry_after = await recovery_rate_limiter.check_and_record(
+        [
+            f"recovery:ip:{client_ip or 'unknown'}",
+            f"recovery:acct:{client_ip or 'unknown'}:{payload.email.strip().lower()}",
+        ],
+        max_attempts=5,
+        window_seconds=300,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password recovery attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    result = await UserRecoveryService.request_password_reset(
+        db,
+        email=str(payload.email),
+        settings=settings,
+        ip_address=client_ip,
+    )
+    return ForgotPasswordResponse(
+        detail="If an active account matches that email, a one-time recovery link has been issued.",
+        recovery_path=(
+            result.get("recovery_path")
+            if isinstance(result.get("recovery_path"), str)
+            else None
+        ),
+    )
+
+
+@router.post(
+    "/reset-password",
+    response_model=LogoutResponse,
+    summary="Complete staff invitation activation or password reset using one-time token",
+)
+async def reset_password(
+    request: Request,
+    response: Response,
+    payload: ResetPasswordRequest,
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> LogoutResponse:
+    client_ip = extract_client_ip(request)
+    allowed, retry_after = await recovery_rate_limiter.check_and_record(
+        [f"reset:ip:{client_ip or 'unknown'}"],
+        max_attempts=10,
+        window_seconds=300,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many password reset attempts. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    try:
+        await UserRecoveryService.consume_token_and_set_password(
+            db,
+            raw_token=payload.token,
+            new_password=payload.new_password,
+            settings=settings,
+        )
+    except GovernanceValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
+    _clear_auth_cookies(response, settings)
+    return LogoutResponse(
+        detail="Credentials updated. You may now sign in.",
+        revoked_sessions=1,
+    )
+
+
+@router.post(
+    "/change-password",
+    response_model=LogoutResponse,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+    summary="Change password for the currently signed-in user and revoke active sessions",
+)
+async def change_password(
+    response: Response,
+    payload: ChangePasswordRequest,
+    auth: Annotated[tuple[User, UserSession], Depends(get_current_auth)],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> LogoutResponse:
+    user, current_session = auth
+    try:
+        revoked = await UserRecoveryService.change_password_authenticated(
+            db,
+            user=user,
+            current_session=current_session,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+            settings=settings,
+        )
+    except GovernanceValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=exc.detail,
+        ) from exc
+    _clear_auth_cookies(response, settings)
+    return LogoutResponse(
+        detail="Password updated. Please sign in with your new password.",
+        revoked_sessions=revoked,
     )

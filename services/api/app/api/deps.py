@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.logging import bind_tenant_context
-from app.db.session import get_db_session
+from app.db.session import get_db_session, set_db_tenant_context, set_db_user_context
 from app.models.session import UserSession
 from app.models.user import User
 from app.services.auth import AuthService, AuthenticationError
@@ -142,11 +142,13 @@ async def get_current_auth(
         )
 
     try:
-        return await AuthService.validate_access_token(
+        auth_pair = await AuthService.validate_access_token(
             db,
             token=token,
             settings=settings,
         )
+        await set_db_user_context(db, auth_pair[0].id)
+        return auth_pair
     except AuthenticationError as exc:
         security_logger.warning(
             "auth.token.rejected",
@@ -211,6 +213,7 @@ async def get_current_principal(
         organisation_id=principal.organisation.id,
         actor_membership_id=principal.membership.id,
     )
+    await set_db_tenant_context(db, principal.organisation.id)
     return principal
 
 

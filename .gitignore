@@ -1,11 +1,17 @@
 ﻿.env
 .env.*
 !.env.example
+!.env.*.example
 
 node_modules/
 .next/
 dist/
 out/
+.runtime/
+.vinext/
+.cloudflare/
+*.tsbuildinfo
+next-env.d.ts
 
 __pycache__/
 *.py[cod]

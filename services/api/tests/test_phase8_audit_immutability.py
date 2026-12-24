@@ -16,7 +16,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.config import get_settings
-from app.db.session import dispose_engine, get_async_engine, get_session_factory
+from app.db.session import dispose_engine, get_async_engine, get_session_factory, set_db_tenant_context
 from app.models.organisation import Organisation
 from app.repositories.audit_log import AuditLogRepository
 from tests.disposable_db import (
@@ -279,6 +279,7 @@ async def test_least_privilege_runtime_role_attributes_and_grants(phase8_env) ->
 
         # Assume adx_os_app inside transaction to verify runtime least-privilege enforcement
         await db.execute(text("SET LOCAL ROLE adx_os_app"))
+        await set_db_tenant_context(db, adg_id)
 
         # Allowed: SELECT/INSERT on audit_logs and SELECT ... FOR UPDATE on organisations
         locked_org = (

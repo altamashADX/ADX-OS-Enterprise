@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_session_factory
+from app.db.session import get_session_factory, set_db_tenant_context
 from app.repositories.audit_log import AuditLogRepository
 from app.repositories.rbac import RbacRepository
 from app.services.membership import CurrentPrincipal
@@ -123,6 +123,7 @@ class RbacService:
             session_factory = get_session_factory()
             async with session_factory() as audit_db:
                 try:
+                    await set_db_tenant_context(audit_db, principal.organisation.id)
                     await AuditLogRepository.record_event(
                         audit_db,
                         organisation_id=principal.organisation.id,

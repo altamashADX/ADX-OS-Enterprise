@@ -78,12 +78,20 @@ export default function OsLoginPage() {
           </div>
 
           <div>
-            <label
-              htmlFor="os-password"
-              className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-adx-secondary"
-            >
-              Password
-            </label>
+            <div className="mb-1 flex items-center justify-between">
+              <label
+                htmlFor="os-password"
+                className="block font-mono text-[10px] uppercase tracking-wider text-adx-secondary"
+              >
+                Password
+              </label>
+              <Link
+                href="/os/forgot-password"
+                className="font-mono text-[10px] uppercase tracking-wider text-adx-gold hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
             <input
               id="os-password"
               type="password"
@@ -121,13 +129,19 @@ export default function OsLoginPage() {
           </button>
         </form>
 
-        <div className="mt-5 border-t border-adx-border pt-4">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-adx-border pt-4">
           <Link
             href="/"
             className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-adx-secondary hover:text-adx-gold"
           >
             <ArrowLeft className="h-3 w-3" aria-hidden="true" />
             <span>Back to Public Website</span>
+          </Link>
+          <Link
+            href="/os/reset-password?mode=invite"
+            className="font-mono text-[10px] uppercase tracking-wider text-adx-secondary hover:text-adx-gold"
+          >
+            Activate Staff Invite →
           </Link>
         </div>
       </div>

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowUpRight, CalendarClock, ShieldAlert } from "lucide-react";
+import { LiveConnectionBanner, useLiveResource } from "@/lib/use-live-resource";
 import {
   DEMO_ACTIVE_PROJECTS,
   DEMO_AGING_BUCKETS,
@@ -69,7 +70,7 @@ function buildProjectInspector(project: DemoProjectRecord): InspectorRecord {
     moduleId: "projects",
     status: project.status,
     isDemo: true,
-    targetHref: "/projects",
+    targetHref: "/os/projects",
     targetLabel: "Open in Projects",
     sections: [
       {
@@ -172,6 +173,24 @@ function buildActivityInspector(item: DemoActivityRecord): InspectorRecord {
   };
 }
 
+interface LiveOverview {
+  kpis: {
+    total_billed: string;
+    monthly_billed: string;
+    total_collected: string;
+    outstanding_receivables: string;
+    outstanding_payables: string;
+    net_cashflow_position: string;
+    quote_pipeline_value: string;
+    active_projects: number;
+    delayed_projects: number;
+    pending_approvals: number;
+    low_stock_alerts: number;
+    open_tasks: number;
+    new_enquiries: number;
+  };
+}
+
 export function CommandCentreView() {
   const {
     viewState,
@@ -179,6 +198,40 @@ export function CommandCentreView() {
     openInspector,
     inspectorRecord,
   } = useWorkspace();
+
+  const ovRes = useLiveResource<LiveOverview>("command-centre/overview");
+  const isLive = !ovRes.authRequired && ovRes.data !== null;
+  const projRes = useLiveResource<
+    {
+      id: string;
+      code: string;
+      name: string;
+      stage: string;
+      status: string;
+      progress_pct: number;
+      target_end_date: string | null;
+    }[]
+  >("projects");
+  const apprRes = useLiveResource<
+    {
+      id: string;
+      code: string;
+      approval_type: string;
+      title: string;
+      status: string;
+      amount: string | null;
+    }[]
+  >("approvals");
+  const auditRes = useLiveResource<{
+    items: {
+      id: string;
+      action: string;
+      entity_type: string;
+      entity_id: string;
+      actor_type: string;
+      created_at: string;
+    }[];
+  }>("admin/audit-logs?limit=15");
 
   const [auditFilter, setAuditFilter] = useState("all");
   const [auditQuery, setAuditQuery] = useState("");
@@ -381,12 +434,63 @@ export function CommandCentreView() {
         </div>
 
         <div className="mt-3">
-          <DemoNotice
-            compact
-            message="All telemetry, registers, exceptions, and schedules below are explicitly marked DEMO placeholders until backend services are connected."
+          <LiveConnectionBanner
+            authRequired={ovRes.authRequired}
+            error={ovRes.error}
+            loading={ovRes.loading}
+            onReload={() => {
+              void ovRes.reload();
+              void projRes.reload();
+              void apprRes.reload();
+              void auditRes.reload();
+            }}
+            moduleLabel="Executive Command Centre"
           />
+          {!isLive && (
+            <DemoNotice
+              compact
+              message="Previewing Command Centre layout with DEMO figures while signed out. Sign in at /os/login to load live ADG KPIs, active projects, approvals, and audit trails."
+            />
+          )}
         </div>
       </section>
+
+      {isLive && ovRes.data && (
+        <section aria-label="Live executive operational metrics" className="border-b border-adx-border bg-adx-bg">
+          <div className="grid grid-cols-2 gap-px bg-adx-border sm:grid-cols-3 lg:grid-cols-6">
+            <div className="bg-adx-card px-4 py-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-adx-gold">Total Billed</p>
+              <p className="mt-1 font-mono text-lg font-bold text-adx-primary">₹{ovRes.data.kpis.total_billed}</p>
+              <p className="font-mono text-[10px] text-adx-secondary">Month: ₹{ovRes.data.kpis.monthly_billed}</p>
+            </div>
+            <div className="bg-adx-card px-4 py-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-adx-secondary">Collected / Recv.</p>
+              <p className="mt-1 font-mono text-lg font-bold text-[#10B981]">₹{ovRes.data.kpis.total_collected}</p>
+              <p className="font-mono text-[10px] text-adx-secondary">Due: ₹{ovRes.data.kpis.outstanding_receivables}</p>
+            </div>
+            <div className="bg-adx-card px-4 py-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-adx-secondary">Quote Pipeline</p>
+              <p className="mt-1 font-mono text-lg font-bold text-adx-primary">₹{ovRes.data.kpis.quote_pipeline_value}</p>
+              <p className="font-mono text-[10px] text-adx-secondary">{ovRes.data.kpis.new_enquiries} new enquiries</p>
+            </div>
+            <div className="bg-adx-card px-4 py-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-adx-secondary">Execution Jobs</p>
+              <p className="mt-1 font-mono text-lg font-bold text-adx-primary">{ovRes.data.kpis.active_projects} active</p>
+              <p className="font-mono text-[10px] text-[#EF4444]">{ovRes.data.kpis.delayed_projects} delayed</p>
+            </div>
+            <div className="bg-adx-card px-4 py-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-adx-gold">Approvals Queue</p>
+              <p className="mt-1 font-mono text-lg font-bold text-adx-gold">{ovRes.data.kpis.pending_approvals}</p>
+              <Link href="/os/tasks" className="font-mono text-[10px] text-adx-secondary underline">Review inbox →</Link>
+            </div>
+            <div className="bg-adx-card px-4 py-3.5">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-adx-secondary">Store &amp; Tasks</p>
+              <p className="mt-1 font-mono text-lg font-bold text-adx-primary">{ovRes.data.kpis.open_tasks} tasks</p>
+              <p className="font-mono text-[10px] text-[#F59E0B]">{ovRes.data.kpis.low_stock_alerts} low stock alerts</p>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* Band 1: Executive Health & Cash Telemetry Strip */}
       <section aria-label="Executive health and exposure telemetry">
@@ -482,14 +586,14 @@ export function CommandCentreView() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-adx-border bg-adx-sidebar px-4 py-3 sm:px-5">
             <div>
               <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-adx-secondary">
-                Active Execution · Projects (Demo)
+                {isLive ? "Active Execution · Projects (Live)" : "Active Execution · Projects (Demo)"}
               </p>
               <h3 className="mt-0.5 text-sm font-bold tracking-tight text-adx-primary">
                 Production &amp; Delivery Register
               </h3>
             </div>
             <Link
-              href="/projects?from=/"
+              href="/os/projects?from=/os"
               className="inline-flex items-center gap-1 font-mono text-[10px] font-medium uppercase tracking-wider text-adx-gold hover:underline"
             >
               <span>Open Projects Workspace</span>
@@ -497,41 +601,69 @@ export function CommandCentreView() {
             </Link>
           </div>
 
-          <DataTable
-            rows={DEMO_ACTIVE_PROJECTS}
-            columns={projectColumns}
-            getRowId={(row) => row.id}
-            caption="Active execution projects demonstration register"
-            selectedRowId={inspectorRecord?.id ?? null}
-            onRowClick={(row) => openInspector(buildProjectInspector(row))}
-            viewState={viewState}
-            onRecoverError={() => setViewState("demo")}
-            maxHeightClassName="max-h-[340px]"
-            renderExpandedRow={(row) => (
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-adx-secondary">
-                    Stage Deliverables (Demo)
-                  </p>
-                  <ul className="mt-1.5 space-y-1">
-                    {row.deliverables.map((del) => (
-                      <li key={del} className="text-xs text-adx-primary">
-                        · {del}
-                      </li>
-                    ))}
-                  </ul>
+          {isLive && projRes.data ? (
+            <div className="divide-y divide-adx-border">
+              {projRes.data.slice(0, 6).map((p) => (
+                <div key={p.id} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                  <div>
+                    <span className="font-mono text-xs font-semibold text-adx-gold">{p.code}</span>
+                    <span className="ml-2 text-xs font-medium text-adx-primary">{p.name}</span>
+                    <p className="font-mono text-[10px] uppercase text-adx-secondary">
+                      Stage: {p.stage} · Target: {p.target_end_date ?? "TBD"}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-xs text-adx-primary">{p.progress_pct}%</span>
+                    <StatusBadge
+                      status={p.status === "completed" ? "approved" : p.status === "delayed" ? "overdue" : "in-progress"}
+                      label={p.status}
+                    />
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openInspector(buildProjectInspector(row))}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 self-start rounded-[3px] border border-adx-gold/40 bg-adx-muted px-2.5 font-mono text-[10px] uppercase tracking-wider text-adx-gold hover:bg-adx-hover"
-                >
-                  <span>Inspect Record</span>
-                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-          />
+              ))}
+              {projRes.data.length === 0 && (
+                <p className="px-5 py-6 text-xs text-adx-secondary">
+                  No live projects recorded yet. Create one in Projects or Initialize Starter Catalogs in Administration.
+                </p>
+              )}
+            </div>
+          ) : (
+            <DataTable
+              rows={DEMO_ACTIVE_PROJECTS}
+              columns={projectColumns}
+              getRowId={(row) => row.id}
+              caption="Active execution projects demonstration register"
+              selectedRowId={inspectorRecord?.id ?? null}
+              onRowClick={(row) => openInspector(buildProjectInspector(row))}
+              viewState={viewState}
+              onRecoverError={() => setViewState("demo")}
+              maxHeightClassName="max-h-[340px]"
+              renderExpandedRow={(row) => (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-adx-secondary">
+                      Stage Deliverables (Demo)
+                    </p>
+                    <ul className="mt-1.5 space-y-1">
+                      {row.deliverables.map((del) => (
+                        <li key={del} className="text-xs text-adx-primary">
+                          · {del}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openInspector(buildProjectInspector(row))}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 self-start rounded-[3px] border border-adx-gold/40 bg-adx-muted px-2.5 font-mono text-[10px] uppercase tracking-wider text-adx-gold hover:bg-adx-hover"
+                  >
+                    <span>Inspect Record</span>
+                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+            />
+          )}
 
           {/* Commercial Pipeline & Receivables Aging Split */}
           <div className="grid grid-cols-1 gap-px border-t border-adx-border bg-adx-border md:grid-cols-2">
@@ -547,7 +679,7 @@ export function CommandCentreView() {
                   </h4>
                 </div>
                 <Link
-                  href="/commercial?from=/"
+                  href="/os/commercial?from=/os"
                   className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-adx-gold hover:underline"
                 >
                   <span>Pipeline</span>
@@ -595,7 +727,7 @@ export function CommandCentreView() {
                   </h4>
                 </div>
                 <Link
-                  href="/finance?from=/"
+                  href="/os/finance?from=/os"
                   className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-adx-gold hover:underline"
                 >
                   <span>Ledger</span>
@@ -640,7 +772,7 @@ export function CommandCentreView() {
             <div className="flex items-center justify-between gap-2 border-b border-adx-border bg-adx-sidebar px-4 py-3 sm:px-5">
               <div>
                 <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-adx-secondary">
-                  Exceptions &amp; Decisions (Demo)
+                  {isLive ? "Live Approvals Queue" : "Exceptions & Decisions (Demo)"}
                 </p>
                 <h3 className="mt-0.5 text-sm font-bold tracking-tight text-adx-primary">
                   Priority Action Queue
@@ -652,7 +784,25 @@ export function CommandCentreView() {
               />
             </div>
 
-            {isLoading ? (
+            {isLive && apprRes.data ? (
+              <ul className="divide-y divide-adx-border">
+                {apprRes.data.slice(0, 6).map((ap) => (
+                  <li key={ap.id} className="px-4 py-3 sm:px-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-adx-gold">{ap.code}</span>
+                      <StatusBadge
+                        status={ap.status === "approved" ? "approved" : ap.status === "rejected" ? "rejected" : "pending"}
+                        label={ap.status}
+                      />
+                    </div>
+                    <p className="mt-1 text-xs font-medium text-adx-primary">{ap.title}</p>
+                  </li>
+                ))}
+                {apprRes.data.length === 0 && (
+                  <li className="px-4 py-5 text-xs text-adx-secondary">No pending or recent approval items.</li>
+                )}
+              </ul>
+            ) : isLoading ? (
               <StateView variant="loading" rows={3} />
             ) : isError ? (
               <div className="p-4">
@@ -771,7 +921,7 @@ export function CommandCentreView() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-adx-border bg-adx-sidebar px-4 py-3 sm:px-6">
           <div>
             <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-adx-secondary">
-              Cross-Module Audit Stream (Demo)
+              {isLive ? "Cross-Module Audit Stream (Live)" : "Cross-Module Audit Stream (Demo)"}
             </p>
             <h3
               id="audit-log-heading"
@@ -781,41 +931,59 @@ export function CommandCentreView() {
             </h3>
           </div>
           <span className="font-mono text-[10px] uppercase tracking-wider text-adx-secondary">
-            Click any row to inspect
+            {isLive ? "Immutable PostgreSQL Ledger" : "Click any row to inspect"}
           </span>
         </div>
 
-        <FilterToolbar
-          searchQuery={auditQuery}
-          onSearchChange={setAuditQuery}
-          searchPlaceholder="Filter activity log..."
-          filterLabel="Filter by module"
-          options={AUDIT_MODULE_OPTIONS}
-          activeFilter={auditFilter}
-          onFilterChange={setAuditFilter}
-          totalCount={DEMO_AUDIT_ACTIVITIES.length}
-          filteredCount={filteredAuditRows.length}
-          onReset={() => {
-            setAuditFilter("all");
-            setAuditQuery("");
-          }}
-        />
+        {isLive && auditRes.data?.items ? (
+          <div className="divide-y divide-adx-border">
+            {auditRes.data.items.map((ev) => (
+              <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs sm:px-6">
+                <span className="font-mono text-adx-gold">{ev.action}</span>
+                <span className="font-mono text-[10px] text-adx-secondary">
+                  {ev.entity_type} ({ev.actor_type}) · {ev.created_at.slice(0, 19)}
+                </span>
+              </div>
+            ))}
+            {auditRes.data.items.length === 0 && (
+              <p className="px-6 py-4 text-xs text-adx-secondary">No recent audit events recorded.</p>
+            )}
+          </div>
+        ) : (
+          <>
+            <FilterToolbar
+              searchQuery={auditQuery}
+              onSearchChange={setAuditQuery}
+              searchPlaceholder="Filter activity log..."
+              filterLabel="Filter by module"
+              options={AUDIT_MODULE_OPTIONS}
+              activeFilter={auditFilter}
+              onFilterChange={setAuditFilter}
+              totalCount={DEMO_AUDIT_ACTIVITIES.length}
+              filteredCount={filteredAuditRows.length}
+              onReset={() => {
+                setAuditFilter("all");
+                setAuditQuery("");
+              }}
+            />
 
-        <DataTable
-          rows={filteredAuditRows}
-          columns={auditColumns}
-          getRowId={(row) => row.id}
-          caption="Recent cross-module activity log"
-          selectedRowId={inspectorRecord?.id ?? null}
-          onRowClick={(row) => openInspector(buildActivityInspector(row))}
-          viewState={viewState}
-          onRecoverError={() => setViewState("demo")}
-          onResetFilters={() => {
-            setAuditFilter("all");
-            setAuditQuery("");
-          }}
-          maxHeightClassName="max-h-[320px]"
-        />
+            <DataTable
+              rows={filteredAuditRows}
+              columns={auditColumns}
+              getRowId={(row) => row.id}
+              caption="Recent cross-module activity log"
+              selectedRowId={inspectorRecord?.id ?? null}
+              onRowClick={(row) => openInspector(buildActivityInspector(row))}
+              viewState={viewState}
+              onRecoverError={() => setViewState("demo")}
+              onResetFilters={() => {
+                setAuditFilter("all");
+                setAuditQuery("");
+              }}
+              maxHeightClassName="max-h-[320px]"
+            />
+          </>
+        )}
       </section>
     </div>
   );

@@ -5,6 +5,7 @@ import json
 import os
 import ssl
 import stat
+import subprocess
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -75,21 +76,144 @@ def do_run_migrations(connection: Connection) -> None:
 
 
 _CREDENTIAL_FILE_ENV = "ADX_ALEMBIC_CREDENTIAL_FILE"
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+_WINDOWS_DISALLOWED_ACL_PRINCIPALS = frozenset(
+    {
+        "everyone",
+        "builtin\\users",
+        "users",
+        "nt authority\\authenticated users",
+        "authenticated users",
+        "domain users",
+        "builtin\\guests",
+        "guests",
+        "nt authority\\network",
+    }
+)
+_WINDOWS_ALLOWED_SYSTEM_PRINCIPALS = frozenset(
+    {
+        "nt authority\\system",
+        "builtin\\administrators",
+        "owner rights",
+    }
+)
+
+
+def _verify_windows_credential_acl(cred_path: Path) -> None:
+    """Verify Windows NTFS DACL grants access only to owner/SYSTEM/Administrators."""
+    proc = subprocess.run(
+        ["icacls", str(cred_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            "Windows NTFS ACL verification (`icacls`) failed on ADX_ALEMBIC_CREDENTIAL_FILE."
+        )
+
+    allowed = set(_WINDOWS_ALLOWED_SYSTEM_PRINCIPALS)
+    username = (os.environ.get("USERNAME") or "").strip().lower()
+    domain = (os.environ.get("USERDOMAIN") or "").strip().lower()
+    if username:
+        allowed.add(username)
+        if domain:
+            allowed.add(f"{domain}\\{username}")
+
+    path_str = str(cred_path)
+    parsed_aces = 0
+    for raw_line in proc.stdout.splitlines():
+        line = raw_line.rstrip()
+        if not line or line.lower().startswith("successfully processed"):
+            continue
+        if line.startswith(path_str):
+            line = line[len(path_str) :]
+        cleaned = line.strip()
+        if not cleaned or ":" not in cleaned:
+            continue
+        principal_raw, _perms = cleaned.split(":", 1)
+        principal = principal_raw.strip().lower()
+        if not principal:
+            continue
+        parsed_aces += 1
+        if principal in _WINDOWS_DISALLOWED_ACL_PRINCIPALS or principal not in allowed:
+            raise RuntimeError(
+                f"Insecure Windows NTFS ACL on ADX_ALEMBIC_CREDENTIAL_FILE: unauthorized principal {principal_raw.strip()!r}."
+            )
+    if parsed_aces == 0:
+        raise RuntimeError(
+            "Unable to parse Windows NTFS ACLs for ADX_ALEMBIC_CREDENTIAL_FILE; failing closed."
+        )
+
+
+def _read_verified_credential_payload(raw_path: str) -> dict[str, object]:
+    """Read credential JSON safely using symlink rejection, O_NOFOLLOW, and descriptor checks."""
+    cleaned = raw_path.strip()
+    if not cleaned:
+        raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE cannot be empty.")
+
+    cred_path = Path(cleaned)
+    try:
+        lst = os.lstat(cred_path)
+    except OSError as exc:
+        raise RuntimeError("Configured ADX_ALEMBIC_CREDENTIAL_FILE does not exist.") from exc
+
+    if stat.S_ISLNK(lst.st_mode):
+        raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must not be a symbolic link.")
+    if os.name == "nt" and (getattr(lst, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT):
+        raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must not be a reparse point or symlink.")
+    if not stat.S_ISREG(lst.st_mode):
+        raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must be a regular file.")
+
+    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(cred_path, open_flags)
+    except OSError as exc:
+        raise RuntimeError("Unable to open ADX_ALEMBIC_CREDENTIAL_FILE safely.") from exc
+
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode):
+            raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must be a regular file.")
+        if fst.st_dev != lst.st_dev or fst.st_ino != lst.st_ino:
+            raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE changed during verification (TOCTOU).")
+
+        if os.name == "posix":
+            mode = stat.S_IMODE(fst.st_mode)
+            if mode & 0o077:
+                raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must have owner-only permissions (0600).")
+            getuid = getattr(os, "getuid", None)
+            if getuid is not None and fst.st_uid != getuid():
+                raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE is owned by an unexpected user.")
+        elif os.name == "nt":
+            _verify_windows_credential_acl(cred_path)
+            post_st = os.stat(cred_path)
+            if post_st.st_dev != fst.st_dev or post_st.st_ino != fst.st_ino:
+                raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE changed during Windows ACL check (TOCTOU).")
+        else:
+            raise RuntimeError(
+                f"Unsupported operating system {os.name!r} for ADX_ALEMBIC_CREDENTIAL_FILE verification."
+            )
+
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            raw_bytes = handle.read()
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+    payload = json.loads(raw_bytes.decode("utf-8"))
+    if not isinstance(payload, dict):
+        raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must contain a JSON object.")
+    return payload
 
 
 def _build_engine_from_credential_file(raw_path: str):
     """Build an async SQLAlchemy engine from a restricted ephemeral credential file."""
-    cred_path = Path(raw_path)
-    if not cred_path.is_file():
-        raise RuntimeError("Configured ADX_ALEMBIC_CREDENTIAL_FILE does not exist.")
-    if os.name == "posix":
-        mode = stat.S_IMODE(cred_path.stat().st_mode)
-        if mode & 0o077:
-            raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must have owner-only permissions (0600).")
-
-    payload = json.loads(cred_path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise RuntimeError("ADX_ALEMBIC_CREDENTIAL_FILE must contain a JSON object.")
+    payload = _read_verified_credential_payload(raw_path)
 
     sa_url = URL.create(
         drivername=str(payload["drivername"]),

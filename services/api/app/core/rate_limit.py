@@ -169,3 +169,4 @@ class SlidingWindowRateLimiter:
 login_rate_limiter = SlidingWindowRateLimiter()
 refresh_rate_limiter = SlidingWindowRateLimiter()
 enquiry_rate_limiter = SlidingWindowRateLimiter()
+recovery_rate_limiter = SlidingWindowRateLimiter()

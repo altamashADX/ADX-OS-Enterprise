@@ -30,6 +30,16 @@ _BACKUP_DIR = _REPO_ROOT / "infrastructure" / "backup"
 _INIT_ROLES_SQL_PATH = _REPO_ROOT / "infrastructure" / "docker" / "postgres-init-roles.sql"
 _BACKUP_ROLE_SQL_PATH = _BACKUP_DIR / "postgres-backup-role.sql"
 
+
+def _expected_alembic_head() -> str:
+    from alembic.config import Config as AlembicConfig
+    from alembic.script import ScriptDirectory
+
+    cfg = AlembicConfig(str(_REPO_ROOT / "services" / "api" / "alembic.ini"))
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    assert head is not None
+    return head
+
 if str(_BACKUP_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKUP_DIR))
 
@@ -366,32 +376,33 @@ def test_scenario_1_end_to_end_restore_and_full_verification_no_pii(
             )
         )
 
-    assert report.alembic_revision == "004"
-    assert report.tables_verified == 11
+    exp = restore_postgres._resolve_schema_expectation(_expected_alembic_head())
+    assert report.alembic_revision == _expected_alembic_head()
+    assert report.tables_verified == len(exp.tables)
     assert report.sequences_verified == 0
-    assert report.triggers_verified == 7
+    assert report.triggers_verified == len(exp.triggers)
     assert report.updated_at_probe_verified is True
-    assert report.indexes_verified == 18
-    assert report.foreign_keys_verified == 16
-    assert report.check_constraints_verified == 11
+    assert report.indexes_verified == len(exp.indexes)
+    assert report.foreign_keys_verified == len(exp.foreign_keys)
+    assert report.check_constraints_verified == len(exp.check_constraints)
     assert report.audit_immutability_verified is True
     assert report.adg_active is True
     assert report.owner_director_permission_count == 46
     assert report.foundation_seed_present is True
     assert report.bootstrap_seal_present is True
     assert report.bootstrap_owner_active is True
-    assert report.counts == {
-        "organisations": 1,
-        "departments": 8,
-        "roles": 7,
-        "permissions": 46,
-        "role_permissions": 46,
-        "users": 1,
-        "organisation_memberships": 1,
-        "user_roles": 1,
-        "user_sessions": 1,
-        "audit_logs": 2,
-    }
+    assert report.counts["organisations"] == 1
+    assert report.counts["departments"] == 8
+    assert report.counts["roles"] == 7
+    assert report.counts["permissions"] == 46
+    assert report.counts["role_permissions"] == 46
+    assert report.counts["users"] == 1
+    assert report.counts["organisation_memberships"] == 1
+    assert report.counts["user_roles"] == 1
+    assert report.counts["user_sessions"] == 1
+    assert report.counts["audit_logs"] == 2
+    assert report.counts["enquiries"] == 0
+    assert report.counts["projects"] == 0
     assert report.role_checks == {"adx_os_app": "verified", "adx_os_backup": "verified"}
 
     # Report & telemetry must NEVER expose PII, hashes, secrets, or audit metadata text
@@ -1542,7 +1553,7 @@ def test_phase8_3_3_4_key_acl_diskless_prompt_and_signal_cleanup(
                 apply_db_grants=True,
             )
         )
-        assert rep.alembic_revision == "004"
+        assert rep.alembic_revision == _expected_alembic_head()
 
     assert len(seen_tmp_dirs) == 1
     assert not seen_tmp_dirs[0].exists()
@@ -1688,7 +1699,7 @@ def test_phase8_3_3_4_streaming_large_payload_without_read_bytes(
 
         # 2. Full real restore_and_verify also runs without Path.read_bytes on decrypted *.dump
         rep = restore_and_verify(stream_cfg)
-        assert rep.alembic_revision == "004"
+        assert rep.alembic_revision == _expected_alembic_head()
 
 
 def test_phase8_3_3_6_real_alembic_subprocess_special_passwords_and_cleanup(
@@ -1994,12 +2005,23 @@ def test_phase8_3_3_6_destination_identity_pinning_overrides_and_tls(
     assert proc.returncode == 0, proc.stderr
 
     try:
-        for _ in range(40):
-            if _docker_exec(tls_cname, ["pg_isready", "-U", owner_user, "-d", tls_db]).returncode == 0:
+        # Wait for the real TCP listener (avoids false-positive readiness during initdb's temporary Unix socket)
+        ready = False
+        for _ in range(60):
+            if (
+                subprocess.run(
+                    [docker_bin, "exec", "-i", "-e", f"PGPASSWORD={owner_pw}", tls_cname, "psql", "-h", "127.0.0.1", "-U", owner_user, "-d", tls_db, "-c", "SELECT 1"],
+                    capture_output=True,
+                    check=False,
+                ).returncode
+                == 0
+            ):
+                ready = True
                 break
             time.sleep(0.25)
+        assert ready, "TLS test container did not accept TCP PostgreSQL connections in time."
 
-        # Install TLS cert/key inside container and reload PostgreSQL config with ssl=on
+        # Install TLS cert/key inside container and restart PostgreSQL cleanly with ssl=on
         b64_crt = base64.b64encode(srv_crt.read_bytes()).decode("ascii")
         b64_key = base64.b64encode(srv_key.read_bytes()).decode("ascii")
         tls_setup = (
@@ -2012,17 +2034,17 @@ def test_phase8_3_3_6_destination_identity_pinning_overrides_and_tls(
             "echo \"ssl_key_file = '/tmp/pg_srv.key'\" >> /var/lib/postgresql/data/postgresql.conf"
         )
         assert _docker_exec(tls_cname, ["sh", "-c", tls_setup]).returncode == 0
-        assert (
-            _docker_exec(
-                tls_cname,
-                ["psql", "-v", "ON_ERROR_STOP=1", "-U", owner_user, "-d", tls_db, "-c", "SELECT pg_reload_conf();"],
-            ).returncode
-            == 0
-        )
         # Verify SSL active via restart so server picks up ssl=on cleanly
         subprocess.run([docker_bin, "restart", tls_cname], check=True, capture_output=True)
-        for _ in range(40):
-            if _docker_exec(tls_cname, ["pg_isready", "-U", owner_user, "-d", tls_db]).returncode == 0:
+        for _ in range(60):
+            if (
+                subprocess.run(
+                    [docker_bin, "exec", "-i", "-e", f"PGPASSWORD={owner_pw}", tls_cname, "psql", "-h", "127.0.0.1", "-U", owner_user, "-d", tls_db, "-c", "SELECT 1"],
+                    capture_output=True,
+                    check=False,
+                ).returncode
+                == 0
+            ):
                 break
             time.sleep(0.25)
 
@@ -2158,3 +2180,261 @@ def test_phase8_3_3_6_destination_identity_pinning_overrides_and_tls(
         )
     finally:
         subprocess.run([docker_bin, "rm", "-f", tls_cname], capture_output=True, check=False)
+
+
+def test_phase8_3_3_7_migration_005_drift_and_grants_alignment() -> None:
+    """Section 1.1: Verify restore schema/grant registry matches Base.metadata & postgres-init-roles.sql."""
+    import re
+    import app.models  # noqa: F401
+    from app.db.base import Base
+
+    assert restore_postgres.TOOL_VERSION == "0.6.0-phase8.3.3.7"
+    head_rev = _expected_alembic_head()
+    assert head_rev == "007"
+
+    exp = restore_postgres._resolve_schema_expectation(head_rev)
+    model_tables = set(Base.metadata.tables.keys()) | {"alembic_version"}
+    assert set(exp.tables) == model_tables
+
+    assert "enquiries" in exp.tables
+    assert "cms_projects" in exp.tables
+    assert "cms_insights" in exp.tables
+    assert "cms_service_overrides" in exp.tables
+    assert "crm_customers" in exp.tables
+    assert "commercial_quotations" in exp.tables
+    assert "projects" in exp.tables
+    assert "inventory_items" in exp.tables
+    assert "finance_records" in exp.tables
+    assert "approval_requests" in exp.tables
+
+    # Unknown revision fails closed rather than silently falling back
+    with pytest.raises(RestoreVerificationError, match="Unsupported schema verification revision"):
+        restore_postgres._resolve_schema_expectation("999_unknown")
+
+    # Every GRANT in postgres-init-roles.sql must match _resolve_schema_expectation(head_rev).app_table_grants
+    init_sql = _INIT_ROLES_SQL_PATH.read_text(encoding="utf-8")
+    sql_grants: dict[str, set[str]] = {}
+    for m in re.finditer(
+        r"GRANT\s+([A-Z,\s]+?)\s+ON\s+TABLE\s+public\.([a-z_]+)\s+TO\s+adx_os_app\s*;",
+        init_sql,
+    ):
+        privs = {p.strip().upper() for p in m.group(1).split(",") if p.strip()}
+        sql_grants[m.group(2)] = privs
+
+    reg_grants = {
+        tbl: {p.strip().upper() for p in privs.split(",") if p.strip()}
+        for tbl, privs in exp.app_table_grants
+    }
+    assert reg_grants == sql_grants
+
+    # Migration 004 backwards-compatible resolution omits 005/006/007 tables while 007 includes all 43
+    exp_004 = restore_postgres._resolve_schema_expectation("004")
+    assert "enquiries" not in exp_004.tables
+    assert len(exp_004.tables) == 11
+    exp_005 = restore_postgres._resolve_schema_expectation("005")
+    assert "enquiries" in exp_005.tables
+    assert len(exp_005.tables) == 15
+    exp_006 = restore_postgres._resolve_schema_expectation("006")
+    assert len(exp_006.tables) == 39
+    assert len(exp.tables) == 43
+
+
+def test_phase8_3_3_7_docker_split_target_rejected_before_any_call(
+    restore_test_env: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Section 1.2: Combining --docker-container with --alembic-api-root fails closed pre-flight."""
+    def _forbid_exec(*_args, **_kwargs):
+        raise AssertionError("Subprocess/Docker/DB must never run when split-target combination is rejected.")
+
+    monkeypatch.setattr(restore_postgres.subprocess, "run", _forbid_exec)
+    monkeypatch.setattr(restore_postgres.subprocess, "Popen", _forbid_exec)
+
+    split_cfg = RestoreConfig(
+        environment="test",
+        manifest_path=Path(restore_test_env["manifest_path"]),
+        target_host="127.0.0.1",
+        target_port=5432,
+        target_database="adx_os_split_target_test",
+        target_user=restore_test_env["owner_user"],
+        password=restore_test_env["owner_password"],
+        identity_file=Path(restore_test_env["identity_file"]),
+        docker_container=restore_test_env["tgt_container"],
+        alembic_api_root=_REPO_ROOT / "services" / "api",
+    )
+    with pytest.raises(RestoreConfigError, match="Cannot combine --docker-container with --alembic-api-root"):
+        restore_postgres.validate_restore_config(split_cfg)
+
+
+def test_phase8_3_3_7_system_identifier_fail_closed_and_host_hardening(
+    restore_test_env: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Section 1.3 & 1.5: Fail-closed system_identifier checks + pgpass/host/env hardening."""
+    base_cfg = RestoreConfig(
+        environment="recovery",
+        manifest_path=Path(restore_test_env["manifest_path"]),
+        target_host="DR-TLS.INTERNAL.",
+        target_port=55432,
+        target_database="adx_os_sysid_probe_test",
+        target_user=restore_test_env["owner_user"],
+        password=restore_test_env["owner_password"],
+        identity_file=Path(restore_test_env["identity_file"]),
+        allowed_targets=("127.0.0.1:55432",),
+        forbidden_system_ids=("7000000000000000001",),
+    )
+
+    bad_probes = [
+        subprocess.CompletedProcess(["psql"], 1, b"", b"connection refused"),
+        subprocess.CompletedProcess(["psql"], 0, b"not-json", b""),
+        subprocess.CompletedProcess(["psql"], 0, b"{}", b""),
+        subprocess.CompletedProcess(["psql"], 0, b'{"has_adx_os": false, "system_identifier": null}', b""),
+        subprocess.CompletedProcess(["psql"], 0, b'{"has_adx_os": false, "system_identifier": ""}', b""),
+        subprocess.CompletedProcess(["psql"], 0, b'{"has_adx_os": false, "system_identifier": "   "}', b""),
+        subprocess.CompletedProcess(["psql"], 0, b'{"has_adx_os": false, "system_identifier": "abc123"}', b""),
+        subprocess.CompletedProcess(["psql"], 0, b'{"has_adx_os": false, "system_identifier": "123-456"}', b""),
+        subprocess.CompletedProcess(["psql"], 0, b'{"has_adx_os": false, "system_identifier": "7000000000000000001"}', b""),
+    ]
+    for fake_proc in bad_probes:
+        calls: list[str] = []
+
+        def _fake_exec(sql, **_kw):
+            calls.append(sql)
+            return fake_proc
+
+        with monkeypatch.context() as m:
+            m.setattr(restore_postgres, "_exec_psql", _fake_exec)
+            m.setattr(
+                restore_postgres,
+                "_exec_psql_file_bytes",
+                lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("Must not issue CREATE DATABASE")),
+            )
+            with pytest.raises(RestoreTargetError):
+                restore_postgres._prepare_and_validate_target_database(
+                    config=base_cfg, tmp_dir=tmp_path
+                )
+        assert len(calls) == 1
+
+    # Section 1.5: Normalized host matching in _lookup_pgpass_password()
+    pgpass_path = tmp_path / "norm.pgpass"
+    pgpass_path.write_text(
+        "dr-tls.internal:55432:adx_os_sysid_probe_test:adx_os_user:Sec\\:ret\\\\Pass\n",
+        encoding="utf-8",
+    )
+    assert (
+        restore_postgres._lookup_pgpass_password(
+            pgpass_path,
+            host="DR-TLS.INTERNAL.",
+            port=55432,
+            database="adx_os_sysid_probe_test",
+            user="adx_os_user",
+        )
+        == "Sec:ret\\Pass"
+    )
+
+    # Section 1.5: _sanitized_host_env strips extra libpq overrides while preserving explicit TLS
+    with monkeypatch.context() as m:
+        for var in ("PGSYSCONFDIR", "PGSSLCERT", "PGSSLKEY", "PGSSLCRL", "PGTARGETSESSIONATTRS"):
+            m.setenv(var, "/evil/override")
+        sanitized = restore_postgres._sanitized_host_env()
+        for var in ("PGSYSCONFDIR", "PGSSLCERT", "PGSSLKEY", "PGSSLCRL", "PGTARGETSESSIONATTRS"):
+            assert var not in sanitized
+
+        observed_env: dict[str, str] = {}
+        ca_file = tmp_path / "ca.crt"
+        ca_file.write_text("dummy-ca", encoding="utf-8")
+        tls_cfg = dataclasses.replace(
+            base_cfg,
+            ssl_mode="verify-full",
+            ssl_root_cert=ca_file,
+        )
+        orig_run = subprocess.run
+
+        def _fake_run(cmd, **kw):
+            if cmd and cmd[0] == "icacls":
+                return orig_run(cmd, **kw)
+            observed_env.update(kw["env"])
+            return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+        m.setattr(restore_postgres.subprocess, "run", _fake_run)
+        restore_postgres._run_pg_command_host(
+            ["psql", "-c", "SELECT 1"],
+            config=tls_cfg,
+            database="adx_os_sysid_probe_test",
+            tmp_dir=tmp_path,
+            pinned=restore_postgres._PinnedTarget(
+                norm_host="dr-tls.internal",
+                pinned_ip="127.0.0.1",
+                is_ip_literal=False,
+            ),
+        )
+        assert observed_env.get("PGSSLMODE") == "verify-full"
+        assert observed_env.get("PGSSLROOTCERT") == str(ca_file)
+        assert observed_env.get("PGHOSTADDR") == "127.0.0.1"
+        assert "PGSYSCONFDIR" not in observed_env
+
+
+def test_phase8_3_3_7_alembic_credential_file_security_hardening(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Section 1.4: alembic/env.py rejects symlinks, permissive POSIX modes, wrong UID, and bad Windows ACLs."""
+    env_path = _REPO_ROOT / "services" / "api" / "alembic" / "env.py"
+    env_src = env_path.read_text(encoding="utf-8")
+    ns: dict[str, object] = {"__file__": str(env_path)}
+    prefix_end = env_src.index("async def run_async_migrations()")
+    compile_src = "\n".join(
+        line
+        for line in env_src[:prefix_end].splitlines()
+        if not line.startswith(
+            ("from alembic", "import app.models", "from app.", "config =", "if config.", "target_metadata")
+        )
+    )
+    exec(compile(compile_src, str(env_path), "exec"), ns)
+    read_payload = ns["_read_verified_credential_payload"]  # type: ignore[assignment]
+
+    real_file = tmp_path / "creds.json"
+    real_file.write_text('{"drivername":"postgresql+asyncpg"}', encoding="utf-8")
+
+    # 1. Symlink / reparse point rejection
+    with monkeypatch.context() as m:
+        fake_lstat = os.stat_result((0o120777, 1, 1, 1, 0, 0, 10, 0, 0, 0))
+        m.setattr(os, "lstat", lambda _p: fake_lstat)
+        with pytest.raises(RuntimeError, match="symbolic link"):
+            read_payload(str(real_file))  # type: ignore[operator]
+
+    # 2. POSIX permissive mode & unexpected UID checks
+    with monkeypatch.context() as m:
+        m.setattr(os, "name", "posix")
+        m.setattr(os, "getuid", lambda: 1000, raising=False)
+        m.setattr(os, "lstat", lambda _p: os.stat_result((0o100600, 10, 20, 1, 1000, 1000, 34, 0, 0, 0)))
+        m.setattr(os, "fstat", lambda _fd: os.stat_result((0o100644, 10, 20, 1, 1000, 1000, 34, 0, 0, 0)))
+        with pytest.raises(RuntimeError, match="0600"):
+            read_payload(str(real_file))  # type: ignore[operator]
+
+        m.setattr(os, "fstat", lambda _fd: os.stat_result((0o100600, 10, 20, 1, 9999, 9999, 34, 0, 0, 0)))
+        with pytest.raises(RuntimeError, match="unexpected user"):
+            read_payload(str(real_file))  # type: ignore[operator]
+
+    # 3. Windows NTFS broad ACL rejection
+    if os.name == "nt":
+        bad_icacls = subprocess.CompletedProcess(
+            args=["icacls", str(real_file)],
+            returncode=0,
+            stdout=f"{real_file} Everyone:(R)\nSuccessfully processed 1 files; Failed processing 0 files\n",
+            stderr="",
+        )
+        with monkeypatch.context() as m:
+            m.setattr(subprocess, "run", lambda *a, **kw: bad_icacls)
+            with pytest.raises(RuntimeError, match="Insecure Windows NTFS ACL"):
+                read_payload(str(real_file))  # type: ignore[operator]
+
+        # Real restricted file written via restore_postgres._write_restricted_file passes cleanly
+        restricted_cred = tmp_path / "restricted_ok.json"
+        restore_postgres._write_restricted_file(
+            restricted_cred,
+            b'{"drivername":"postgresql+asyncpg","username":"u","password":"p","host":"127.0.0.1","port":5432,"database":"d"}',
+        )
+        loaded = read_payload(str(restricted_cred))  # type: ignore[operator]
+        assert loaded["password"] == "p"

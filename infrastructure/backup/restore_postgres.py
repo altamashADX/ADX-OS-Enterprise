@@ -59,7 +59,7 @@ RestoreEnvironment = Literal["development", "test", "staging", "recovery"]
 DecryptionBackend = Literal["auto", "cli", "pyrage"]
 RoleVerifyMode = Literal["required", "if-present", "skip"]
 
-TOOL_VERSION = "0.6.0-phase8.3.3.4"
+TOOL_VERSION = "0.6.0-phase8.3.3.7"
 
 _ALLOWED_ENVIRONMENTS: frozenset[str] = frozenset(
     {"development", "test", "staging", "recovery"}
@@ -82,102 +82,604 @@ _SAFE_USER_RE = re.compile(r"^[A-Za-z0-9_]+$")
 _SAFE_REVISION_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
-_EXPECTED_TABLES: tuple[str, ...] = (
-    "organisations",
-    "departments",
-    "roles",
-    "permissions",
-    "role_permissions",
-    "users",
-    "organisation_memberships",
-    "user_roles",
-    "user_sessions",
-    "audit_logs",
-    "alembic_version",
-)
-_EXPECTED_FUNCTIONS: tuple[str, ...] = (
-    "set_updated_at",
-    "prevent_audit_log_mutation",
-)
-_EXPECTED_TRIGGERS: tuple[tuple[str, str], ...] = (
-    ("organisations", "trg_organisations_set_updated_at"),
-    ("users", "trg_users_set_updated_at"),
-    ("departments", "trg_departments_set_updated_at"),
-    ("roles", "trg_roles_set_updated_at"),
-    ("organisation_memberships", "trg_organisation_memberships_set_updated_at"),
-    ("user_sessions", "trg_user_sessions_set_updated_at"),
-    ("audit_logs", "trg_audit_logs_prevent_mutation"),
-)
-_EXPECTED_INDEXES: tuple[str, ...] = (
-    "ix_permissions_module",
-    "ix_departments_organisation_id",
-    "ix_roles_organisation_id",
-    "ix_organisation_memberships_organisation_id_department_id",
-    "ix_organisation_memberships_organisation_id_status",
-    "ix_organisation_memberships_user_id_status",
-    "ix_role_permissions_organisation_id_role_id",
-    "ix_role_permissions_permission_id",
-    "ix_audit_logs_metadata_gin",
-    "ix_audit_logs_organisation_id_actor_created",
-    "ix_audit_logs_organisation_id_created_at_desc",
-    "ix_audit_logs_organisation_id_entity",
-    "ix_user_roles_organisation_id_membership_id",
-    "ix_user_roles_organisation_id_role_id",
-    "ix_user_sessions_expires_at",
-    "ix_user_sessions_token_family_id",
-    "ix_user_sessions_user_id_revoked_at",
-    "ix_user_sessions_active_organisation_id",
-)
-_EXPECTED_FOREIGN_KEYS: tuple[str, ...] = (
-    "fk_departments_organisation_id_organisations",
-    "fk_roles_organisation_id_organisations",
-    "fk_organisation_memberships_org_department",
-    "fk_organisation_memberships_organisation_id_organisations",
-    "fk_organisation_memberships_user_id_users",
-    "fk_role_permissions_org_role",
-    "fk_role_permissions_organisation_id_organisations",
-    "fk_role_permissions_permission_id_permissions",
-    "fk_audit_logs_org_actor_membership",
-    "fk_audit_logs_organisation_id_organisations",
-    "fk_user_roles_org_assigned_by_membership",
-    "fk_user_roles_org_membership",
-    "fk_user_roles_org_role",
-    "fk_user_roles_organisation_id_organisations",
-    "fk_user_sessions_user_id_users",
-    "fk_user_sessions_active_organisation_id_organisations",
-)
-_EXPECTED_CHECK_CONSTRAINTS: tuple[str, ...] = (
-    "ck_organisations_code_upper",
-    "ck_organisations_slug_lower",
-    "ck_permissions_code_lower",
-    "ck_users_email_lower",
-    "ck_users_token_version_positive",
-    "ck_departments_code_upper",
-    "ck_roles_code_upper",
-    "ck_organisation_memberships_lifecycle",
-    "ck_organisation_memberships_status_valid",
-    "ck_audit_logs_actor_integrity",
-    "ck_user_sessions_token_version_snapshot_positive",
+@dataclass(frozen=True, slots=True)
+class _SchemaDelta:
+    """Cumulative schema and least-privilege grant delta introduced by a migration revision."""
+
+    tables: tuple[str, ...] = ()
+    functions: tuple[str, ...] = ()
+    triggers: tuple[tuple[str, str], ...] = ()
+    indexes: tuple[str, ...] = ()
+    foreign_keys: tuple[str, ...] = ()
+    check_constraints: tuple[str, ...] = ()
+    unique_constraints: tuple[str, ...] = ()
+    removed_foreign_keys: tuple[str, ...] = ()
+    app_table_grants: tuple[tuple[str, str], ...] = ()
+    runtime_read_probe_tables: tuple[str, ...] = ()
+    non_pii_count_tables: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _SchemaExpectation:
+    """Resolved cumulative schema and grant expectations for a target Alembic revision."""
+
+    revision: str
+    tables: tuple[str, ...]
+    functions: tuple[str, ...]
+    triggers: tuple[tuple[str, str], ...]
+    indexes: tuple[str, ...]
+    foreign_keys: tuple[str, ...]
+    check_constraints: tuple[str, ...]
+    unique_constraints: tuple[str, ...]
+    app_table_grants: tuple[tuple[str, str], ...]
+    runtime_read_probe_tables: tuple[str, ...]
+    non_pii_count_tables: tuple[str, ...]
+
+
+_REV_004_DELTA = _SchemaDelta(
+    tables=(
+        "organisations",
+        "departments",
+        "roles",
+        "permissions",
+        "role_permissions",
+        "users",
+        "organisation_memberships",
+        "user_roles",
+        "user_sessions",
+        "audit_logs",
+        "alembic_version",
+    ),
+    functions=(
+        "set_updated_at",
+        "prevent_audit_log_mutation",
+    ),
+    triggers=(
+        ("organisations", "trg_organisations_set_updated_at"),
+        ("users", "trg_users_set_updated_at"),
+        ("departments", "trg_departments_set_updated_at"),
+        ("roles", "trg_roles_set_updated_at"),
+        ("organisation_memberships", "trg_organisation_memberships_set_updated_at"),
+        ("user_sessions", "trg_user_sessions_set_updated_at"),
+        ("audit_logs", "trg_audit_logs_prevent_mutation"),
+    ),
+    indexes=(
+        "ix_permissions_module",
+        "ix_departments_organisation_id",
+        "ix_roles_organisation_id",
+        "ix_organisation_memberships_organisation_id_department_id",
+        "ix_organisation_memberships_organisation_id_status",
+        "ix_organisation_memberships_user_id_status",
+        "ix_role_permissions_organisation_id_role_id",
+        "ix_role_permissions_permission_id",
+        "ix_audit_logs_metadata_gin",
+        "ix_audit_logs_organisation_id_actor_created",
+        "ix_audit_logs_organisation_id_created_at_desc",
+        "ix_audit_logs_organisation_id_entity",
+        "ix_user_roles_organisation_id_membership_id",
+        "ix_user_roles_organisation_id_role_id",
+        "ix_user_sessions_expires_at",
+        "ix_user_sessions_token_family_id",
+        "ix_user_sessions_user_id_revoked_at",
+        "ix_user_sessions_active_organisation_id",
+    ),
+    foreign_keys=(
+        "fk_departments_organisation_id_organisations",
+        "fk_roles_organisation_id_organisations",
+        "fk_organisation_memberships_org_department",
+        "fk_organisation_memberships_organisation_id_organisations",
+        "fk_organisation_memberships_user_id_users",
+        "fk_role_permissions_org_role",
+        "fk_role_permissions_organisation_id_organisations",
+        "fk_role_permissions_permission_id_permissions",
+        "fk_audit_logs_org_actor_membership",
+        "fk_audit_logs_organisation_id_organisations",
+        "fk_user_roles_org_assigned_by_membership",
+        "fk_user_roles_org_membership",
+        "fk_user_roles_org_role",
+        "fk_user_roles_organisation_id_organisations",
+        "fk_user_sessions_user_id_users",
+        "fk_user_sessions_active_organisation_id_organisations",
+    ),
+    check_constraints=(
+        "ck_organisations_code_upper",
+        "ck_organisations_slug_lower",
+        "ck_permissions_code_lower",
+        "ck_users_email_lower",
+        "ck_users_token_version_positive",
+        "ck_departments_code_upper",
+        "ck_roles_code_upper",
+        "ck_organisation_memberships_lifecycle",
+        "ck_organisation_memberships_status_valid",
+        "ck_audit_logs_actor_integrity",
+        "ck_user_sessions_token_version_snapshot_positive",
+    ),
+    app_table_grants=(
+        ("alembic_version", "SELECT"),
+        ("permissions", "SELECT"),
+        ("organisations", "SELECT, UPDATE"),
+        ("departments", "SELECT, INSERT, UPDATE"),
+        ("users", "SELECT, INSERT, UPDATE"),
+        ("organisation_memberships", "SELECT, INSERT, UPDATE"),
+        ("roles", "SELECT, INSERT, UPDATE"),
+        ("user_sessions", "SELECT, INSERT, UPDATE"),
+        ("role_permissions", "SELECT, INSERT, UPDATE, DELETE"),
+        ("user_roles", "SELECT, INSERT, UPDATE, DELETE"),
+        ("audit_logs", "SELECT, INSERT"),
+    ),
+    runtime_read_probe_tables=(
+        "departments",
+        "users",
+        "organisation_memberships",
+        "roles",
+        "permissions",
+        "role_permissions",
+        "user_roles",
+        "user_sessions",
+        "audit_logs",
+    ),
+    non_pii_count_tables=(
+        "organisations",
+        "departments",
+        "roles",
+        "permissions",
+        "role_permissions",
+        "users",
+        "organisation_memberships",
+        "user_roles",
+        "user_sessions",
+        "audit_logs",
+    ),
 )
 
+_REV_005_DELTA = _SchemaDelta(
+    tables=(
+        "enquiries",
+        "cms_projects",
+        "cms_insights",
+        "cms_service_overrides",
+    ),
+    indexes=(
+        "ix_enquiries_organisation_id_created_at_desc",
+        "ix_enquiries_organisation_id_status",
+        "ix_cms_projects_organisation_id_published_order",
+        "ix_cms_insights_organisation_id_published",
+    ),
+    foreign_keys=(
+        "fk_enquiries_organisation_id_organisations",
+        "fk_enquiries_org_assigned_membership",
+        "fk_cms_projects_organisation_id_organisations",
+        "fk_cms_insights_organisation_id_organisations",
+        "fk_cms_service_overrides_organisation_id_organisations",
+    ),
+    check_constraints=(
+        "ck_enquiries_enquiry_status_valid",
+        "ck_cms_projects_cms_projects_pillar_valid",
+    ),
+    unique_constraints=(
+        "uq_enquiries_organisation_id_reference_code",
+        "uq_cms_projects_organisation_id_slug",
+        "uq_cms_insights_organisation_id_slug",
+        "uq_cms_service_overrides_organisation_id_slug",
+    ),
+    app_table_grants=(
+        ("enquiries", "SELECT, INSERT, UPDATE"),
+        ("cms_projects", "SELECT, INSERT, UPDATE"),
+        ("cms_insights", "SELECT, INSERT, UPDATE"),
+        ("cms_service_overrides", "SELECT, INSERT, UPDATE"),
+    ),
+    runtime_read_probe_tables=(
+        "enquiries",
+        "cms_projects",
+        "cms_insights",
+        "cms_service_overrides",
+    ),
+    non_pii_count_tables=(
+        "enquiries",
+        "cms_projects",
+        "cms_insights",
+        "cms_service_overrides",
+    ),
+)
+
+_REV_006_DELTA = _SchemaDelta(
+    tables=(
+        "crm_customers",
+        "crm_contacts",
+        "sales_opportunities",
+        "crm_activities",
+        "estimation_rate_library",
+        "commercial_quotations",
+        "commercial_quotation_lines",
+        "projects",
+        "project_milestones",
+        "procurement_suppliers",
+        "procurement_orders",
+        "inventory_items",
+        "inventory_movements",
+        "production_work_orders",
+        "site_daily_logs",
+        "finance_records",
+        "government_tenders",
+        "workforce_employees",
+        "workforce_attendance",
+        "controlled_documents",
+        "workspace_tasks",
+        "approval_requests",
+        "notifications",
+        "automation_rules",
+    ),
+    triggers=(
+        ("crm_customers", "trg_crm_customers_set_updated_at"),
+        ("crm_contacts", "trg_crm_contacts_set_updated_at"),
+        ("sales_opportunities", "trg_sales_opportunities_set_updated_at"),
+        ("crm_activities", "trg_crm_activities_set_updated_at"),
+        ("estimation_rate_library", "trg_estimation_rate_library_set_updated_at"),
+        ("commercial_quotations", "trg_commercial_quotations_set_updated_at"),
+        ("commercial_quotation_lines", "trg_commercial_quotation_lines_set_updated_at"),
+        ("projects", "trg_projects_set_updated_at"),
+        ("project_milestones", "trg_project_milestones_set_updated_at"),
+        ("procurement_suppliers", "trg_procurement_suppliers_set_updated_at"),
+        ("procurement_orders", "trg_procurement_orders_set_updated_at"),
+        ("inventory_items", "trg_inventory_items_set_updated_at"),
+        ("inventory_movements", "trg_inventory_movements_set_updated_at"),
+        ("production_work_orders", "trg_production_work_orders_set_updated_at"),
+        ("site_daily_logs", "trg_site_daily_logs_set_updated_at"),
+        ("finance_records", "trg_finance_records_set_updated_at"),
+        ("government_tenders", "trg_government_tenders_set_updated_at"),
+        ("workforce_employees", "trg_workforce_employees_set_updated_at"),
+        ("workforce_attendance", "trg_workforce_attendance_set_updated_at"),
+        ("controlled_documents", "trg_controlled_documents_set_updated_at"),
+        ("workspace_tasks", "trg_workspace_tasks_set_updated_at"),
+        ("approval_requests", "trg_approval_requests_set_updated_at"),
+        ("notifications", "trg_notifications_set_updated_at"),
+        ("automation_rules", "trg_automation_rules_set_updated_at"),
+    ),
+    indexes=(
+        "ix_crm_customers_organisation_id_status",
+        "ix_crm_contacts_organisation_id_customer_id",
+        "ix_sales_opportunities_organisation_id_stage",
+        "ix_crm_activities_organisation_id_created",
+        "ix_estimation_rate_library_org_category",
+        "ix_commercial_quotations_org_status",
+        "ix_commercial_quotation_lines_org_quote",
+        "ix_projects_organisation_id_status",
+        "ix_project_milestones_org_project",
+        "ix_procurement_orders_org_status",
+        "ix_inventory_items_org_category",
+        "ix_inventory_movements_org_item",
+        "ix_production_wo_org_status",
+        "ix_site_daily_logs_org_project_date",
+        "ix_finance_records_org_type_status",
+        "ix_government_tenders_org_status",
+        "ix_workforce_employees_org_active",
+        "ix_workforce_attendance_org_date",
+        "ix_controlled_documents_org_folder",
+        "ix_workspace_tasks_org_status",
+        "ix_approval_requests_org_status",
+        "ix_notifications_org_read",
+    ),
+    foreign_keys=(
+        "fk_crm_customers_organisation_id_organisations",
+        "fk_crm_customers_source_enquiry_id_enquiries",
+        "fk_crm_contacts_organisation_id_organisations",
+        "fk_crm_contacts_org_customer",
+        "fk_sales_opportunities_organisation_id_organisations",
+        "fk_sales_opportunities_org_customer",
+        "fk_sales_opportunities_source_enquiry_id_enquiries",
+        "fk_crm_activities_organisation_id_organisations",
+        "fk_crm_activities_customer_id_crm_customers",
+        "fk_crm_activities_opportunity_id_sales_opportunities",
+        "fk_crm_activities_enquiry_id_enquiries",
+        "fk_estimation_rate_library_organisation_id_organisations",
+        "fk_commercial_quotations_organisation_id_organisations",
+        "fk_commercial_quotations_org_customer",
+        "fk_commercial_quotations_opportunity_id_sales_opportunities",
+        "fk_commercial_quotation_lines_organisation_id_organisations",
+        "fk_commercial_quotation_lines_org_quote",
+        "fk_projects_organisation_id_organisations",
+        "fk_projects_org_customer",
+        "fk_projects_quotation_id_commercial_quotations",
+        "fk_project_milestones_organisation_id_organisations",
+        "fk_project_milestones_org_project",
+        "fk_procurement_suppliers_organisation_id_organisations",
+        "fk_procurement_orders_organisation_id_organisations",
+        "fk_procurement_orders_supplier_id_procurement_suppliers",
+        "fk_procurement_orders_project_id_projects",
+        "fk_inventory_items_organisation_id_organisations",
+        "fk_inventory_movements_organisation_id_organisations",
+        "fk_inventory_movements_org_item",
+        "fk_inventory_movements_project_id_projects",
+        "fk_production_work_orders_organisation_id_organisations",
+        "fk_production_wo_org_project",
+        "fk_site_daily_logs_organisation_id_organisations",
+        "fk_site_daily_logs_org_project",
+        "fk_finance_records_organisation_id_organisations",
+        "fk_finance_records_customer_id_crm_customers",
+        "fk_finance_records_supplier_id_procurement_suppliers",
+        "fk_finance_records_project_id_projects",
+        "fk_finance_records_quotation_id_commercial_quotations",
+        "fk_government_tenders_organisation_id_organisations",
+        "fk_workforce_employees_organisation_id_organisations",
+        "fk_workforce_attendance_organisation_id_organisations",
+        "fk_workforce_attendance_org_employee",
+        "fk_workforce_attendance_project_id_projects",
+        "fk_controlled_documents_organisation_id_organisations",
+        "fk_workspace_tasks_organisation_id_organisations",
+        "fk_approval_requests_organisation_id_organisations",
+        "fk_notifications_organisation_id_organisations",
+        "fk_automation_rules_organisation_id_organisations",
+    ),
+    check_constraints=(
+        "ck_crm_customers_crm_customer_type_valid",
+        "ck_crm_customers_crm_customer_status_valid",
+        "ck_sales_opportunities_sales_opportunity_stage_valid",
+        "ck_sales_opportunities_sales_opportunity_prob_range",
+        "ck_crm_activities_crm_activity_type_valid",
+        "ck_commercial_quotations_commercial_quotation_status_valid",
+        "ck_commercial_quotations_commercial_quotation_rev_positive",
+        "ck_projects_projects_stage_valid",
+        "ck_projects_projects_status_valid",
+        "ck_projects_projects_progress_range",
+        "ck_project_milestones_project_milestones_status_valid",
+        "ck_procurement_orders_procurement_order_type_valid",
+        "ck_procurement_orders_procurement_order_status_valid",
+        "ck_inventory_items_inventory_qty_on_hand_non_neg",
+        "ck_inventory_items_inventory_qty_reserved_non_neg",
+        "ck_inventory_movements_inventory_movement_type_valid",
+        "ck_production_work_orders_production_wo_status_valid",
+        "ck_site_daily_logs_site_daily_log_approval_valid",
+        "ck_finance_records_finance_record_type_valid",
+        "ck_finance_records_finance_record_status_valid",
+        "ck_government_tenders_government_tender_status_valid",
+        "ck_workforce_employees_workforce_employment_type_valid",
+        "ck_workforce_attendance_workforce_attendance_status_valid",
+        "ck_workforce_attendance_workforce_leave_status_valid",
+        "ck_controlled_documents_controlled_document_status_valid",
+        "ck_workspace_tasks_workspace_task_priority_valid",
+        "ck_workspace_tasks_workspace_task_status_valid",
+        "ck_approval_requests_approval_request_type_valid",
+        "ck_approval_requests_approval_request_status_valid",
+    ),
+    unique_constraints=(
+        "uq_crm_customers_organisation_id_code",
+        "uq_crm_customers_organisation_id_id",
+        "uq_sales_opportunities_organisation_id_code",
+        "uq_sales_opportunities_organisation_id_id",
+        "uq_estimation_rate_library_organisation_id_code",
+        "uq_commercial_quotations_organisation_id_code",
+        "uq_commercial_quotations_organisation_id_id",
+        "uq_projects_organisation_id_code",
+        "uq_projects_organisation_id_id",
+        "uq_procurement_suppliers_organisation_id_code",
+        "uq_procurement_suppliers_organisation_id_id",
+        "uq_procurement_orders_organisation_id_code",
+        "uq_inventory_items_organisation_id_sku",
+        "uq_inventory_items_organisation_id_id",
+        "uq_production_work_orders_organisation_id_code",
+        "uq_finance_records_organisation_id_code",
+        "uq_government_tenders_organisation_id_code",
+        "uq_workforce_employees_organisation_id_code",
+        "uq_workforce_employees_organisation_id_id",
+        "uq_controlled_documents_organisation_id_code",
+        "uq_workspace_tasks_organisation_id_code",
+        "uq_approval_requests_organisation_id_code",
+        "uq_automation_rules_organisation_id_code",
+    ),
+    app_table_grants=(
+        ("crm_customers", "SELECT, INSERT, UPDATE"),
+        ("crm_contacts", "SELECT, INSERT, UPDATE"),
+        ("sales_opportunities", "SELECT, INSERT, UPDATE"),
+        ("crm_activities", "SELECT, INSERT, UPDATE"),
+        ("estimation_rate_library", "SELECT, INSERT, UPDATE"),
+        ("commercial_quotations", "SELECT, INSERT, UPDATE"),
+        ("commercial_quotation_lines", "SELECT, INSERT, UPDATE, DELETE"),
+        ("projects", "SELECT, INSERT, UPDATE"),
+        ("project_milestones", "SELECT, INSERT, UPDATE"),
+        ("procurement_suppliers", "SELECT, INSERT, UPDATE"),
+        ("procurement_orders", "SELECT, INSERT, UPDATE"),
+        ("inventory_items", "SELECT, INSERT, UPDATE"),
+        ("inventory_movements", "SELECT, INSERT"),
+        ("production_work_orders", "SELECT, INSERT, UPDATE"),
+        ("site_daily_logs", "SELECT, INSERT, UPDATE"),
+        ("finance_records", "SELECT, INSERT, UPDATE"),
+        ("government_tenders", "SELECT, INSERT, UPDATE"),
+        ("workforce_employees", "SELECT, INSERT, UPDATE"),
+        ("workforce_attendance", "SELECT, INSERT, UPDATE"),
+        ("controlled_documents", "SELECT, INSERT, UPDATE"),
+        ("workspace_tasks", "SELECT, INSERT, UPDATE"),
+        ("approval_requests", "SELECT, INSERT, UPDATE"),
+        ("notifications", "SELECT, INSERT, UPDATE"),
+        ("automation_rules", "SELECT, INSERT, UPDATE"),
+    ),
+    runtime_read_probe_tables=(
+        "crm_customers",
+        "projects",
+        "commercial_quotations",
+        "inventory_items",
+        "finance_records",
+        "approval_requests",
+        "workspace_tasks",
+    ),
+    non_pii_count_tables=(
+        "crm_customers",
+        "sales_opportunities",
+        "commercial_quotations",
+        "projects",
+        "procurement_orders",
+        "inventory_items",
+        "production_work_orders",
+        "finance_records",
+        "government_tenders",
+        "workspace_tasks",
+        "approval_requests",
+    ),
+)
+
+_REV_007_DELTA = _SchemaDelta(
+    tables=(
+        "organisation_sequences",
+        "user_action_tokens",
+        "webhook_endpoints",
+        "domain_outbox_events",
+    ),
+    functions=("prevent_inventory_movement_mutation",),
+    triggers=(
+        ("organisation_sequences", "trg_organisation_sequences_set_updated_at"),
+        ("user_action_tokens", "trg_user_action_tokens_set_updated_at"),
+        ("webhook_endpoints", "trg_webhook_endpoints_set_updated_at"),
+        ("domain_outbox_events", "trg_domain_outbox_events_set_updated_at"),
+        ("inventory_movements", "trg_inventory_movements_immutable"),
+    ),
+    indexes=(
+        "ix_user_action_tokens_user_purpose",
+        "ix_webhook_endpoints_org_active",
+        "ix_domain_outbox_org_status",
+    ),
+    removed_foreign_keys=(
+        "fk_crm_customers_source_enquiry_id_enquiries",
+        "fk_sales_opportunities_source_enquiry_id_enquiries",
+        "fk_crm_activities_customer_id_crm_customers",
+        "fk_crm_activities_opportunity_id_sales_opportunities",
+        "fk_crm_activities_enquiry_id_enquiries",
+        "fk_commercial_quotations_opportunity_id_sales_opportunities",
+        "fk_projects_quotation_id_commercial_quotations",
+        "fk_procurement_orders_supplier_id_procurement_suppliers",
+        "fk_procurement_orders_project_id_projects",
+        "fk_inventory_movements_project_id_projects",
+        "fk_finance_records_customer_id_crm_customers",
+        "fk_finance_records_supplier_id_procurement_suppliers",
+        "fk_finance_records_project_id_projects",
+        "fk_finance_records_quotation_id_commercial_quotations",
+        "fk_workforce_attendance_project_id_projects",
+    ),
+    foreign_keys=(
+        "fk_organisation_sequences_organisation_id_organisations",
+        "fk_user_action_tokens_user_id_users",
+        "fk_user_action_tokens_organisation_id_organisations",
+        "fk_webhook_endpoints_organisation_id_organisations",
+        "fk_domain_outbox_events_organisation_id_organisations",
+        "fk_crm_customers_org_enquiry",
+        "fk_sales_opportunities_org_enquiry",
+        "fk_crm_activities_org_customer",
+        "fk_crm_activities_org_opportunity",
+        "fk_crm_activities_org_enquiry",
+        "fk_commercial_quotations_org_opportunity",
+        "fk_projects_org_quotation",
+        "fk_procurement_orders_org_supplier",
+        "fk_procurement_orders_org_project",
+        "fk_inventory_movements_org_project",
+        "fk_finance_records_org_customer",
+        "fk_finance_records_org_supplier",
+        "fk_finance_records_org_project",
+        "fk_finance_records_org_quotation",
+        "fk_workforce_attendance_org_project",
+    ),
+    check_constraints=(
+        "ck_commercial_quotations_commercial_quotation_tax_mode_valid",
+        "ck_organisation_sequences_org_sequence_non_neg",
+        "ck_user_action_tokens_user_action_token_purpose_valid",
+        "ck_domain_outbox_events_domain_outbox_status_valid",
+    ),
+    unique_constraints=(
+        "uq_enquiries_organisation_id_id",
+        "uq_organisation_sequences_organisation_id_prefix",
+        "uq_user_action_tokens_token_hash",
+        "uq_webhook_endpoints_organisation_id_code",
+    ),
+    app_table_grants=(
+        ("organisation_sequences", "SELECT, INSERT, UPDATE"),
+        ("user_action_tokens", "SELECT, INSERT, UPDATE"),
+        ("webhook_endpoints", "SELECT, INSERT, UPDATE"),
+        ("domain_outbox_events", "SELECT, INSERT, UPDATE"),
+    ),
+    runtime_read_probe_tables=("organisation_sequences", "webhook_endpoints", "domain_outbox_events"),
+    non_pii_count_tables=("organisation_sequences", "webhook_endpoints", "domain_outbox_events"),
+)
+
+_SCHEMA_REVISIONS: tuple[tuple[str, _SchemaDelta], ...] = (
+    ("004", _REV_004_DELTA),
+    ("005", _REV_005_DELTA),
+    ("006", _REV_006_DELTA),
+    ("007", _REV_007_DELTA),
+)
+
+
+def _resolve_schema_expectation(revision: str) -> _SchemaExpectation:
+    """Resolve cumulative schema, constraint, and runtime-grant expectations for a revision."""
+    known_revs = [rev for rev, _ in _SCHEMA_REVISIONS]
+    if revision not in known_revs:
+        raise RestoreVerificationError(
+            f"Unsupported schema verification revision {revision!r}; update _SCHEMA_REVISIONS before verifying."
+        )
+
+    tables: list[str] = []
+    functions: list[str] = []
+    triggers: list[tuple[str, str]] = []
+    indexes: list[str] = []
+    foreign_keys: list[str] = []
+    check_constraints: list[str] = []
+    unique_constraints: list[str] = []
+    app_grants: list[tuple[str, str]] = []
+    probe_tables: list[str] = []
+    count_tables: list[str] = []
+
+    for rev, delta in _SCHEMA_REVISIONS:
+        tables.extend(delta.tables)
+        functions.extend(delta.functions)
+        triggers.extend(delta.triggers)
+        indexes.extend(delta.indexes)
+        if delta.removed_foreign_keys:
+            removed_set = set(delta.removed_foreign_keys)
+            foreign_keys = [fk for fk in foreign_keys if fk not in removed_set]
+        foreign_keys.extend(delta.foreign_keys)
+        check_constraints.extend(delta.check_constraints)
+        unique_constraints.extend(delta.unique_constraints)
+        app_grants.extend(delta.app_table_grants)
+        probe_tables.extend(delta.runtime_read_probe_tables)
+        count_tables.extend(delta.non_pii_count_tables)
+        if rev == revision:
+            break
+
+    return _SchemaExpectation(
+        revision=revision,
+        tables=tuple(tables),
+        functions=tuple(functions),
+        triggers=tuple(triggers),
+        indexes=tuple(indexes),
+        foreign_keys=tuple(foreign_keys),
+        check_constraints=tuple(check_constraints),
+        unique_constraints=tuple(unique_constraints),
+        app_table_grants=tuple(app_grants),
+        runtime_read_probe_tables=tuple(probe_tables),
+        non_pii_count_tables=tuple(count_tables),
+    )
+
+
+def _build_app_db_grants_sql(expectation: _SchemaExpectation) -> str:
+    """Build explicit DB-local least-privilege `adx_os_app` grants for a schema revision."""
+    lines = [
+        "GRANT USAGE ON SCHEMA public TO adx_os_app;",
+        "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM adx_os_app;",
+        "REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM adx_os_app;",
+    ]
+    for table_name, privileges in expectation.app_table_grants:
+        lines.append(f"GRANT {privileges} ON TABLE public.{table_name} TO adx_os_app;")
+    lines.append("GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO adx_os_app;")
+    return "\n".join(lines)
+
+
+_LATEST_EXPECTATION = _resolve_schema_expectation(_SCHEMA_REVISIONS[-1][0])
+_EXPECTED_TABLES: tuple[str, ...] = _LATEST_EXPECTATION.tables
+_EXPECTED_FUNCTIONS: tuple[str, ...] = _LATEST_EXPECTATION.functions
+_EXPECTED_TRIGGERS: tuple[tuple[str, str], ...] = _LATEST_EXPECTATION.triggers
+_EXPECTED_INDEXES: tuple[str, ...] = _LATEST_EXPECTATION.indexes
+_EXPECTED_FOREIGN_KEYS: tuple[str, ...] = _LATEST_EXPECTATION.foreign_keys
+_EXPECTED_CHECK_CONSTRAINTS: tuple[str, ...] = _LATEST_EXPECTATION.check_constraints
+_EXPECTED_UNIQUE_CONSTRAINTS: tuple[str, ...] = _LATEST_EXPECTATION.unique_constraints
+
 # Explicit DB-local grants ONLY (no CREATE/ALTER ROLE, no schema-wide PUBLIC changes).
-_APP_DB_GRANTS_SQL = """
-GRANT USAGE ON SCHEMA public TO adx_os_app;
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM adx_os_app;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM adx_os_app;
-GRANT SELECT ON TABLE public.alembic_version TO adx_os_app;
-GRANT SELECT ON TABLE public.permissions TO adx_os_app;
-GRANT SELECT, UPDATE ON TABLE public.organisations TO adx_os_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.departments TO adx_os_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.users TO adx_os_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.organisation_memberships TO adx_os_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.roles TO adx_os_app;
-GRANT SELECT, INSERT, UPDATE ON TABLE public.user_sessions TO adx_os_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.role_permissions TO adx_os_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_roles TO adx_os_app;
-GRANT SELECT, INSERT ON TABLE public.audit_logs TO adx_os_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO adx_os_app;
-""".strip()
+_APP_DB_GRANTS_SQL = _build_app_db_grants_sql(_LATEST_EXPECTATION)
 
 _BACKUP_DB_GRANTS_SQL = """
 DO $$
@@ -421,6 +923,7 @@ def _lookup_pgpass_password(
     database: str,
     user: str,
 ) -> str | None:
+    norm_target = _normalize_host(host)
     for raw_line in pgpass_path.read_text(encoding="utf-8").splitlines():
         stripped = raw_line.strip()
         if not stripped or stripped.startswith("#"):
@@ -429,8 +932,17 @@ def _lookup_pgpass_password(
         if len(parts) != 5:
             continue
         p_host, p_port, p_db, p_user, p_pw = parts
+        if p_host == "*":
+            host_matches = True
+        elif p_host == host:
+            host_matches = True
+        else:
+            try:
+                host_matches = _normalize_host(p_host) == norm_target
+            except RestoreTargetError:
+                host_matches = False
         if (
-            p_host in {"*", host}
+            host_matches
             and p_port in {"*", str(port)}
             and p_db in {"*", database}
             and p_user in {"*", user}
@@ -883,6 +1395,12 @@ def validate_restore_config(config: RestoreConfig) -> _PinnedTarget:
         raise RestoreConfigError(
             "Cannot combine --expect-bootstrapped with --allow-unbootstrapped."
         )
+    if config.docker_container is not None and config.alembic_api_root is not None:
+        raise RestoreConfigError(
+            "Cannot combine --docker-container with --alembic-api-root: Docker pg_restore targets the container "
+            "whereas host `alembic check` would connect from the host network. Omit --alembic-api-root for container "
+            "drills or target an isolated host endpoint without --docker-container."
+        )
 
     pinned = _validate_target_destination(config)
 
@@ -1182,7 +1700,7 @@ def _resolve_credential_password(config: RestoreConfig, *, database: str) -> str
 def _resolve_credential_line(config: RestoreConfig, *, database: str) -> str:
     pw = _resolve_credential_password(config, database=database)
     return _format_pgpass_line(
-        config.target_host,
+        _normalize_host(config.target_host),
         config.target_port,
         database,
         config.target_user,
@@ -1202,9 +1720,14 @@ def _sanitized_host_env() -> dict[str, str]:
         "PGDATABASE",
         "PGSERVICE",
         "PGSERVICEFILE",
+        "PGSYSCONFDIR",
         "PGOPTIONS",
         "PGSSLMODE",
         "PGSSLROOTCERT",
+        "PGSSLCERT",
+        "PGSSLKEY",
+        "PGSSLCRL",
+        "PGTARGETSESSIONATTRS",
         "ADX_RESTORE_DB_PASSWORD",
         "ADX_BACKUP_DB_PASSWORD",
         "ADX_ALEMBIC_CREDENTIAL_FILE",
@@ -1306,7 +1829,9 @@ def _run_pg_command_docker(
         ca_b64 = base64.b64encode(config.ssl_root_cert.read_bytes()).decode("ascii")
 
     pin_exports: list[str] = [
-        "unset PGPASSWORD PGPASSFILE PGHOSTADDR PGHOST PGPORT PGUSER PGDATABASE PGSERVICE PGSERVICEFILE PGOPTIONS PGSSLMODE PGSSLROOTCERT"
+        "unset PGPASSWORD PGPASSFILE PGHOSTADDR PGHOST PGPORT PGUSER PGDATABASE "
+        "PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS PGSSLMODE PGSSLROOTCERT "
+        "PGSSLCERT PGSSLKEY PGSSLCRL PGTARGETSESSIONATTRS"
     ]
     if pinned is not None and pinned.pinned_ip is not None:
         validated_ip = ipaddress.ip_address(pinned.pinned_ip).compressed
@@ -1411,6 +1936,8 @@ def _exec_psql(
             pinned=pinned,
         )
 
+    connect_host = pinned.norm_host if pinned is not None else _normalize_host(config.target_host)
+
     if config.docker_container is not None:
         tool_args = [
             "psql",
@@ -1419,7 +1946,7 @@ def _exec_psql(
             "-v",
             "ON_ERROR_STOP=1",
             "-h",
-            config.target_host,
+            connect_host,
             "-p",
             str(config.target_port),
             "-U",
@@ -1443,7 +1970,7 @@ def _exec_psql(
         "-v",
         "ON_ERROR_STOP=1",
         "-h",
-        config.target_host,
+        connect_host,
         "-p",
         str(config.target_port),
         "-U",
@@ -1476,6 +2003,8 @@ def _exec_psql_file_bytes(
         for k, v in psql_vars.items():
             extra_flags.extend(["-v", f"{k}={v}"])
 
+    connect_host = pinned.norm_host if pinned is not None else _normalize_host(config.target_host)
+
     if config.docker_container is not None:
         tool_args = [
             "psql",
@@ -1485,7 +2014,7 @@ def _exec_psql_file_bytes(
             "ON_ERROR_STOP=1",
             *extra_flags,
             "-h",
-            config.target_host,
+            connect_host,
             "-p",
             str(config.target_port),
             "-U",
@@ -1516,7 +2045,7 @@ def _exec_psql_file_bytes(
             "ON_ERROR_STOP=1",
             *extra_flags,
             "-h",
-            config.target_host,
+            connect_host,
             "-p",
             str(config.target_port),
             "-U",
@@ -1590,7 +2119,15 @@ def _prepare_and_validate_target_database(
     )
     if server_probe.returncode != 0:
         raise RestoreTargetError("Failed to inspect target PostgreSQL server catalog.")
-    srv_info = json.loads(server_probe.stdout.decode("utf-8", errors="replace").strip())
+    raw_probe = server_probe.stdout.decode("utf-8", errors="replace").strip()
+    try:
+        srv_info = json.loads(raw_probe)
+    except json.JSONDecodeError as exc:
+        raise RestoreTargetError(
+            "Target PostgreSQL server returned invalid server catalog metadata."
+        ) from exc
+    if not isinstance(srv_info, dict):
+        raise RestoreTargetError("Target PostgreSQL server catalog payload must be a JSON object.")
     if srv_info.get("has_adx_os"):
         raise RestoreTargetError(
             "Target PostgreSQL server hosts primary database 'adx_os'; refusing restore on primary server."
@@ -1604,8 +2141,17 @@ def _prepare_and_validate_target_database(
     all_forbidden_sys_ids = env_forbidden_sys_ids | {
         s.strip() for s in config.forbidden_system_ids if s.strip()
     }
-    actual_sys_id = str(srv_info.get("system_identifier") or "").strip()
-    if actual_sys_id and actual_sys_id in all_forbidden_sys_ids:
+    raw_sys_id = srv_info.get("system_identifier")
+    if raw_sys_id is None or isinstance(raw_sys_id, bool) or not isinstance(raw_sys_id, (str, int)):
+        raise RestoreTargetError(
+            "Target PostgreSQL server returned missing or invalid system_identifier."
+        )
+    actual_sys_id = str(raw_sys_id).strip()
+    if not actual_sys_id or not actual_sys_id.isdigit():
+        raise RestoreTargetError(
+            "Target PostgreSQL server returned empty or non-numeric system_identifier."
+        )
+    if actual_sys_id in all_forbidden_sys_ids:
         raise RestoreTargetError(
             "Target PostgreSQL cluster system_identifier matches forbidden production server."
         )
@@ -1717,11 +2263,12 @@ def _execute_pg_restore(
     pinned: _PinnedTarget | None = None,
 ) -> None:
     """Run atomic PostgreSQL 16 pg_restore without --clean or --if-exists, streaming dump payload."""
+    connect_host = pinned.norm_host if pinned is not None else _normalize_host(config.target_host)
     if config.docker_container is not None:
         tool_args = [
             "pg_restore",
             "-h",
-            config.target_host,
+            connect_host,
             "-p",
             str(config.target_port),
             "-U",
@@ -1748,7 +2295,7 @@ def _execute_pg_restore(
         tool_args = [
             pg_restore_bin,
             "-h",
-            config.target_host,
+            connect_host,
             "-p",
             str(config.target_port),
             "-U",
@@ -1813,9 +2360,11 @@ def _apply_db_local_grants(
     *,
     config: RestoreConfig,
     tmp_dir: Path,
+    revision: str,
     pinned: _PinnedTarget | None = None,
 ) -> None:
     """Apply explicit DB-local grants atomically; fail closed if roles are missing."""
+    expectation = _resolve_schema_expectation(revision)
     roles = _inspect_cluster_roles(config=config, tmp_dir=tmp_dir, pinned=pinned)
     missing = [name for name, flags in roles.items() if flags is None]
     if missing:
@@ -1823,7 +2372,7 @@ def _apply_db_local_grants(
             f"Cannot apply DB-local grants; required cluster roles missing (never auto-created): {', '.join(missing)}"
         )
 
-    combined = _APP_DB_GRANTS_SQL + "\n\n" + _BACKUP_DB_GRANTS_SQL + "\n"
+    combined = _build_app_db_grants_sql(expectation) + "\n\n" + _BACKUP_DB_GRANTS_SQL + "\n"
     proc = _exec_psql_file_bytes(
         combined.encode("utf-8"),
         config=config,
@@ -1949,6 +2498,7 @@ def verify_restored_database(
         raise RestoreVerificationError(
             f"Alembic revision mismatch: expected {expected_rev!r}, got {actual_rev!r}."
         )
+    expectation = _resolve_schema_expectation(actual_rev)
 
     meta_sql = """
     SELECT json_build_object(
@@ -1976,7 +2526,11 @@ def verify_restored_database(
         'checks', (SELECT COALESCE(json_agg(con.conname ORDER BY con.conname), '[]'::json)
                    FROM pg_constraint con
                    JOIN pg_namespace n ON n.oid = con.connamespace
-                   WHERE n.nspname = 'public' AND con.contype = 'c')
+                   WHERE n.nspname = 'public' AND con.contype = 'c'),
+        'uniques', (SELECT COALESCE(json_agg(con.conname ORDER BY con.conname), '[]'::json)
+                    FROM pg_constraint con
+                    JOIN pg_namespace n ON n.oid = con.connamespace
+                    WHERE n.nspname = 'public' AND con.contype = 'u')
     )::text;
     """.strip()
     meta_proc = _exec_psql(
@@ -1991,43 +2545,50 @@ def verify_restored_database(
     meta = json.loads(meta_proc.stdout.decode("utf-8", errors="replace").strip())
 
     tables = set(meta.get("tables", []))
-    missing_tables = [t for t in _EXPECTED_TABLES if t not in tables]
+    missing_tables = [t for t in expectation.tables if t not in tables]
     if missing_tables:
         raise RestoreVerificationError(f"Restored database missing tables: {missing_tables}")
 
     sequences = list(meta.get("sequences", []))
 
     funcs = set(meta.get("functions", []))
-    missing_funcs = [f for f in _EXPECTED_FUNCTIONS if f not in funcs]
+    missing_funcs = [f for f in expectation.functions if f not in funcs]
     if missing_funcs:
         raise RestoreVerificationError(
             f"Restored database missing trigger functions: {missing_funcs}"
         )
 
     triggers = {(pair[0], pair[1]) for pair in meta.get("triggers", [])}
-    missing_triggers = [pair for pair in _EXPECTED_TRIGGERS if pair not in triggers]
+    missing_triggers = [pair for pair in expectation.triggers if pair not in triggers]
     if missing_triggers:
         raise RestoreVerificationError(
             f"Restored database missing active triggers: {missing_triggers}"
         )
 
     indexes = set(meta.get("indexes", []))
-    missing_indexes = [ix for ix in _EXPECTED_INDEXES if ix not in indexes]
+    missing_indexes = [ix for ix in expectation.indexes if ix not in indexes]
     if missing_indexes:
         raise RestoreVerificationError(f"Restored database missing indexes: {missing_indexes}")
 
     fks = set(meta.get("fks", []))
-    missing_fks = [fk for fk in _EXPECTED_FOREIGN_KEYS if fk not in fks]
+    missing_fks = [fk for fk in expectation.foreign_keys if fk not in fks]
     if missing_fks:
         raise RestoreVerificationError(
             f"Restored database missing foreign keys: {missing_fks}"
         )
 
     checks = set(meta.get("checks", []))
-    missing_checks = [ck for ck in _EXPECTED_CHECK_CONSTRAINTS if ck not in checks]
+    missing_checks = [ck for ck in expectation.check_constraints if ck not in checks]
     if missing_checks:
         raise RestoreVerificationError(
             f"Restored database missing check constraints: {missing_checks}"
+        )
+
+    uniques = set(meta.get("uniques", []))
+    missing_uniques = [uq for uq in expectation.unique_constraints if uq not in uniques]
+    if missing_uniques:
+        raise RestoreVerificationError(
+            f"Restored database missing unique constraints: {missing_uniques}"
         )
 
     # Rolled-back audit immutability AND set_updated_at() functional probes
@@ -2046,6 +2607,8 @@ def verify_restored_database(
         INSERT INTO public.organisations (code, name, slug, is_active, settings, updated_at)
         VALUES ('_PROBE_UPD', 'Probe UpdatedAt', '_probe_upd', true, '{}'::jsonb, '2020-01-01T00:00:00Z'::timestamptz)
         RETURNING id, updated_at INTO v_org_id, v_before_ts;
+
+        PERFORM set_config('app.organisation_id', v_org_id::text, true);
 
         UPDATE public.organisations SET name = 'Probe UpdatedAt 2' WHERE id = v_org_id
         RETURNING updated_at INTO v_after_ts;
@@ -2108,19 +2671,25 @@ def verify_restored_database(
         )
 
     # Non-PII counts, ADG/OWNER_DIRECTOR RBAC integrity, and bootstrap seal check
-    domain_sql = """
+    count_entries = ",\n            ".join(
+        f"'{tbl}', (SELECT count(*) FROM public.{tbl})"
+        for tbl in expectation.non_pii_count_tables
+    )
+    domain_sql = f"""
+    BEGIN;
+    DO $$
+    DECLARE
+        v_adg_id uuid;
+    BEGIN
+        SELECT id INTO v_adg_id FROM public.organisations WHERE code = 'ADG';
+        IF v_adg_id IS NOT NULL THEN
+            PERFORM set_config('app.organisation_id', v_adg_id::text, true);
+        END IF;
+    END
+    $$;
     SELECT json_build_object(
         'counts', json_build_object(
-            'organisations', (SELECT count(*) FROM public.organisations),
-            'departments', (SELECT count(*) FROM public.departments),
-            'roles', (SELECT count(*) FROM public.roles),
-            'permissions', (SELECT count(*) FROM public.permissions),
-            'role_permissions', (SELECT count(*) FROM public.role_permissions),
-            'users', (SELECT count(*) FROM public.users),
-            'organisation_memberships', (SELECT count(*) FROM public.organisation_memberships),
-            'user_roles', (SELECT count(*) FROM public.user_roles),
-            'user_sessions', (SELECT count(*) FROM public.user_sessions),
-            'audit_logs', (SELECT count(*) FROM public.audit_logs)
+            {count_entries}
         ),
         'adg_active', COALESCE((SELECT is_active FROM public.organisations WHERE code = 'ADG'), false),
         'owner_perm_count', COALESCE((
@@ -2158,9 +2727,10 @@ def verify_restored_database(
             WHERE o.code = 'ADG'
         )
     )::text;
+    COMMIT;
     """.strip()
-    domain_proc = _exec_psql(
-        domain_sql,
+    domain_proc = _exec_psql_file_bytes(
+        domain_sql.encode("utf-8"),
         config=config,
         database=config.target_database,
         tmp_dir=tmp_dir,
@@ -2168,7 +2738,14 @@ def verify_restored_database(
     )
     if domain_proc.returncode != 0:
         raise RestoreVerificationError("Failed to verify restored domain/RBAC relationships.")
-    domain = json.loads(domain_proc.stdout.decode("utf-8", errors="replace").strip())
+    domain_lines = [
+        line.strip()
+        for line in domain_proc.stdout.decode("utf-8", errors="replace").splitlines()
+        if line.strip().startswith("{")
+    ]
+    if not domain_lines:
+        raise RestoreVerificationError("Failed to parse restored domain/RBAC verification output.")
+    domain = json.loads(domain_lines[-1])
 
     counts = {str(k): int(v) for k, v in domain["counts"].items()}
     adg_active = bool(domain["adg_active"])
@@ -2210,7 +2787,26 @@ def verify_restored_database(
                 )
 
         if roles["adx_os_app"] is not None:
-            app_probe_sql = """
+            app_read_stmts = "\n                ".join(
+                f"PERFORM count(*) FROM public.{tbl};"
+                for tbl in expectation.runtime_read_probe_tables
+            )
+            priv_checks: list[str] = []
+            for tbl, privs_csv in expectation.app_table_grants:
+                allowed_set = {p.strip().upper() for p in privs_csv.split(",") if p.strip()}
+                for priv in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+                    if priv in allowed_set:
+                        priv_checks.append(
+                            f"IF NOT has_table_privilege('adx_os_app', 'public.{tbl}', '{priv}') THEN "
+                            f"RAISE EXCEPTION 'adx_os_app missing {priv} on public.{tbl}'; END IF;"
+                        )
+                    else:
+                        priv_checks.append(
+                            f"IF has_table_privilege('adx_os_app', 'public.{tbl}', '{priv}') THEN "
+                            f"RAISE EXCEPTION 'adx_os_app unexpectedly holds {priv} on public.{tbl}'; END IF;"
+                        )
+            app_priv_checks_sql = "\n                ".join(priv_checks)
+            app_probe_sql = f"""
             BEGIN;
             SET LOCAL ROLE adx_os_app;
             DO $$
@@ -2219,19 +2815,13 @@ def verify_restored_database(
                 v_blocked boolean;
             BEGIN
                 SELECT id INTO v_org FROM public.organisations WHERE code = 'ADG';
-                PERFORM count(*) FROM public.departments;
-                PERFORM count(*) FROM public.users;
-                PERFORM count(*) FROM public.organisation_memberships;
-                PERFORM count(*) FROM public.roles;
-                PERFORM count(*) FROM public.permissions;
-                PERFORM count(*) FROM public.role_permissions;
-                PERFORM count(*) FROM public.user_roles;
-                PERFORM count(*) FROM public.user_sessions;
-                PERFORM count(*) FROM public.audit_logs;
+                PERFORM set_config('app.organisation_id', v_org::text, true);
+                {app_read_stmts}
+                {app_priv_checks_sql}
 
                 EXECUTE
                     'INSERT INTO public.audit_logs (organisation_id, actor_type, action, entity_type, entity_id, metadata) '
-                    'VALUES ($1, ''system'', ''restore.app_role.probe'', ''organisation'', $1::text, ''{}''::jsonb)'
+                    'VALUES ($1, ''system'', ''restore.app_role.probe'', ''organisation'', $1::text, ''{{}}''::jsonb)'
                 USING v_org;
 
                 v_blocked := false;
@@ -2291,7 +2881,40 @@ def verify_restored_database(
             role_checks["adx_os_app"] = "verified"
 
         if roles["adx_os_backup"] is not None:
-            bkp_probe_sql = """
+            bkp_select_stmts = "\n                ".join(
+                f"PERFORM count(*) FROM public.{tbl};"
+                for tbl in expectation.tables
+                if tbl != "alembic_version"
+            )
+            default_acl_probe = ""
+            if config.apply_db_grants:
+                default_acl_probe = """
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM pg_default_acl d
+                    JOIN pg_namespace n ON n.oid = d.defaclnamespace,
+                         aclexplode(d.defaclacl) a
+                    WHERE n.nspname = 'public'
+                      AND d.defaclobjtype = 'r'
+                      AND a.grantee = 'adx_os_backup'::regrole
+                      AND a.privilege_type = 'SELECT'
+                ) THEN
+                    RAISE EXCEPTION 'adx_os_backup missing default SELECT privilege on future tables';
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM pg_default_acl d
+                    JOIN pg_namespace n ON n.oid = d.defaclnamespace,
+                         aclexplode(d.defaclacl) a
+                    WHERE n.nspname = 'public'
+                      AND d.defaclobjtype = 'S'
+                      AND a.grantee = 'adx_os_backup'::regrole
+                      AND a.privilege_type IN ('USAGE', 'SELECT')
+                ) THEN
+                    RAISE EXCEPTION 'adx_os_backup missing default USAGE/SELECT privilege on future sequences';
+                END IF;
+                """.strip()
+            bkp_probe_sql = f"""
             BEGIN;
             SET LOCAL ROLE adx_os_backup;
             DO $$
@@ -2301,13 +2924,14 @@ def verify_restored_database(
             BEGIN
                 PERFORM version_num FROM public.alembic_version;
                 SELECT id INTO v_org FROM public.organisations WHERE code = 'ADG';
-                PERFORM count(*) FROM public.audit_logs;
+                {bkp_select_stmts}
+                {default_acl_probe}
 
                 v_blocked := false;
                 BEGIN
                     EXECUTE
                         'INSERT INTO public.audit_logs (organisation_id, actor_type, action, entity_type, entity_id, metadata) '
-                        'VALUES ($1, ''system'', ''restore.bkp_role.fail'', ''organisation'', $1::text, ''{}''::jsonb)'
+                        'VALUES ($1, ''system'', ''restore.bkp_role.fail'', ''organisation'', $1::text, ''{{}}''::jsonb)'
                     USING v_org;
                 EXCEPTION WHEN insufficient_privilege THEN
                     v_blocked := true;
@@ -2366,13 +2990,13 @@ def verify_restored_database(
         alembic_revision=actual_rev,
         alembic_check_ran=alembic_check_ran,
         alembic_check_passed=alembic_check_passed,
-        tables_verified=len(_EXPECTED_TABLES),
+        tables_verified=len(expectation.tables),
         sequences_verified=len(sequences),
-        triggers_verified=len(_EXPECTED_TRIGGERS),
+        triggers_verified=len(expectation.triggers),
         updated_at_probe_verified=True,
-        indexes_verified=len(_EXPECTED_INDEXES),
-        foreign_keys_verified=len(_EXPECTED_FOREIGN_KEYS),
-        check_constraints_verified=len(_EXPECTED_CHECK_CONSTRAINTS),
+        indexes_verified=len(expectation.indexes),
+        foreign_keys_verified=len(expectation.foreign_keys),
+        check_constraints_verified=len(expectation.check_constraints),
         audit_immutability_verified=True,
         adg_active=adg_active,
         owner_director_permission_count=owner_perm_count,
@@ -2427,7 +3051,12 @@ def restore_and_verify(config: RestoreConfig) -> VerificationReport:
         _execute_pg_restore(dump_path, config=config, tmp_dir=tmp_root, pinned=pinned)
 
         if config.apply_db_grants:
-            _apply_db_local_grants(config=config, tmp_dir=tmp_root, pinned=pinned)
+            _apply_db_local_grants(
+                config=config,
+                tmp_dir=tmp_root,
+                revision=manifest.alembic_revision,
+                pinned=pinned,
+            )
 
         report = verify_restored_database(
             config=config,

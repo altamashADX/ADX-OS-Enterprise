@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { CommandBar } from "@/components/shell/CommandBar";
 import { CommandPalette } from "@/components/shell/CommandPalette";
 import { InspectorDrawer } from "@/components/shell/InspectorDrawer";
@@ -12,6 +13,17 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
+  const pathname = usePathname();
+  const isUnauthenticatedAuthRoute = pathname === "/os/login";
+
+  if (isUnauthenticatedAuthRoute) {
+    return (
+      <div className="min-h-screen w-full bg-adx-bg text-adx-primary">
+        {children}
+      </div>
+    );
+  }
+
   return (
     <WorkspaceProvider>
       <div className="flex min-h-screen w-full bg-adx-bg text-adx-primary">

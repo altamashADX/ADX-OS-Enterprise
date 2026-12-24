@@ -38,6 +38,11 @@ class Enquiry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "reference_code",
             name="uq_enquiries_organisation_id_reference_code",
         ),
+        UniqueConstraint(
+            "organisation_id",
+            "id",
+            name="uq_enquiries_organisation_id_id",
+        ),
         ForeignKeyConstraint(
             ["organisation_id", "assigned_membership_id"],
             ["organisation_memberships.organisation_id", "organisation_memberships.id"],

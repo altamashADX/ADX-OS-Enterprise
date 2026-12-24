@@ -1,11 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FormEvent } from "react";
+import { Plus } from "lucide-react";
 import {
   DEMO_WORKFORCE_RECORDS,
   type DemoWorkforceRecord,
 } from "@/lib/demo-data";
 import { getModuleById } from "@/lib/modules";
+import { osApiFetch } from "@/lib/os-client";
+import { LiveConnectionBanner, useLiveResource } from "@/lib/use-live-resource";
 import {
   useWorkspace,
   type InspectorRecord,
@@ -16,6 +19,27 @@ import { ModuleBadge } from "@/components/ui/ModuleBadge";
 import { ProgressIndicator } from "@/components/ui/ProgressIndicator";
 import { DemoNotice } from "@/components/ui/StateView";
 import { StatusBadge } from "@/components/ui/StatusBadge";
+
+interface LiveEmployee {
+  id: string;
+  employee_code: string;
+  full_name: string;
+  designation: string;
+  employment_type: string;
+  shift_name: string;
+  leave_balance_days: number;
+  is_active: boolean;
+}
+
+interface LiveAttendance {
+  id: string;
+  employee_id: string;
+  log_date: string;
+  check_in_status: string;
+  hours_worked: string;
+  overtime_hours: string;
+  leave_status: string;
+}
 
 function toWorkforceInspector(unit: DemoWorkforceRecord): InspectorRecord {
   return {
@@ -38,20 +62,72 @@ function toWorkforceInspector(unit: DemoWorkforceRecord): InspectorRecord {
         ],
       },
     ],
-    futureActions: [
-      { id: "adjust-shift", label: "Assign Shift Roster" },
-      { id: "attendance", label: "View Attendance Log" },
-    ],
   };
 }
 
 export function WorkforceWorkspace() {
   const mod = getModuleById("workforce");
-  const { viewState, setViewState, openInspector, inspectorRecord } =
-    useWorkspace();
+  const { viewState, setViewState, openInspector, inspectorRecord } = useWorkspace();
+
+  const empRes = useLiveResource<LiveEmployee[]>("workforce/employees");
+  const attRes = useLiveResource<LiveAttendance[]>("workforce/attendance");
+
+  const [fullName, setFullName] = useState("");
+  const [designation, setDesignation] = useState("Site Fabrication Supervisor");
+  const [empType, setEmpType] = useState<"full_time" | "contract" | "site_crew">("full_time");
+  const [shiftName, setShiftName] = useState("General Shift (09:30-18:30)");
+
+  const [attEmpId, setAttEmpId] = useState("");
+  const [attStatus, setAttStatus] = useState<"present" | "site_duty" | "half_day" | "on_leave" | "absent">("present");
+  const [attHours, setAttHours] = useState("8.00");
+  const [errMsg, setErrMsg] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
-  const filtered = useMemo(() => {
+  const createEmployee = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrMsg(null);
+    const res = await osApiFetch("workforce/employees", {
+      method: "POST",
+      body: JSON.stringify({
+        full_name: fullName,
+        designation,
+        employment_type: empType,
+        shift_name: shiftName,
+      }),
+    });
+    if (!res.ok) {
+      setErrMsg("Unable to add employee (requires workforce.roster.manage).");
+      return;
+    }
+    setFullName("");
+    await empRes.reload();
+  };
+
+  const logAttendance = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrMsg(null);
+    const targetId = attEmpId || empRes.data?.[0]?.id;
+    if (!targetId) {
+      setErrMsg("Register an employee profile first.");
+      return;
+    }
+    const res = await osApiFetch("workforce/attendance", {
+      method: "POST",
+      body: JSON.stringify({
+        employee_id: targetId,
+        log_date: new Date().toISOString().slice(0, 10),
+        check_in_status: attStatus,
+        hours_worked: Number(attHours || 8),
+      }),
+    });
+    if (!res.ok) {
+      setErrMsg("Unable to record attendance.");
+      return;
+    }
+    await attRes.reload();
+  };
+
+  const filteredDemo = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return DEMO_WORKFORCE_RECORDS;
     return DEMO_WORKFORCE_RECORDS.filter(
@@ -69,11 +145,7 @@ export function WorkforceWorkspace() {
         header: "Unit",
         sortable: true,
         sortValue: (r) => r.code,
-        render: (r) => (
-          <span className="font-mono text-xs font-semibold text-adx-gold">
-            {r.code}
-          </span>
-        ),
+        render: (r) => <span className="font-mono text-xs font-semibold text-adx-gold">{r.code}</span>,
       },
       {
         key: "name",
@@ -90,36 +162,12 @@ export function WorkforceWorkspace() {
       {
         key: "shift",
         header: "Active Shift",
-        render: (r) => (
-          <span className="font-mono text-[11px] text-adx-secondary">
-            {r.activeShift}
-          </span>
-        ),
+        render: (r) => <span className="font-mono text-[11px] text-adx-secondary">{r.activeShift}</span>,
       },
       {
         key: "allocation",
-        header: "Allocation",
-        sortable: true,
-        sortValue: (r) => r.allocationPct,
-        render: (r) => (
-          <div className="w-32">
-            <ProgressIndicator
-              value={r.allocationPct}
-              moduleId="workforce"
-              showValue
-            />
-          </div>
-        ),
-      },
-      {
-        key: "headcount",
-        header: "Roster Slot",
-        align: "right",
-        render: (r) => (
-          <span className="font-mono text-xs text-adx-primary">
-            {r.headcountDisplay}
-          </span>
-        ),
+        header: "Utilization",
+        render: (r) => <ProgressIndicator value={r.allocationPct} label="" size="sm" />,
       },
       {
         key: "status",
@@ -131,45 +179,205 @@ export function WorkforceWorkspace() {
     [],
   );
 
+  const isLive = !empRes.authRequired && empRes.data !== null;
+
   return (
-    <div className="w-full">
-      <section className="relative border-b border-adx-border bg-adx-card px-4 py-4 sm:px-6">
+    <div className="w-full divide-y divide-adx-border bg-adx-card">
+      <section className="relative px-4 py-4 sm:px-6">
         <div
-          style={{ backgroundColor: mod.color }}
           className="absolute inset-y-0 left-0 w-[3px]"
+          style={{ backgroundColor: mod.color }}
           aria-hidden="true"
         />
         <ModuleBadge moduleId="workforce" />
         <h2 className="mt-1.5 text-lg font-bold tracking-tight text-adx-primary sm:text-xl">
-          Workforce Capacity &amp; Shift Allocation
+          Workforce Directory, Shifts &amp; Attendance
         </h2>
-        <div className="mt-3">
-          <DemoNotice compact />
-        </div>
+        <p className="mt-0.5 text-xs text-adx-secondary">
+          Employee roster, workshop &amp; site crew shift allocation, leave balances, and daily attendance tracking.
+        </p>
       </section>
 
-      <FilterToolbar
-        searchQuery={query}
-        onSearchChange={setQuery}
-        searchPlaceholder="Filter units or supervisors..."
-        totalCount={DEMO_WORKFORCE_RECORDS.length}
-        filteredCount={filtered.length}
-        onReset={() => setQuery("")}
+      <LiveConnectionBanner
+        authRequired={empRes.authRequired}
+        error={empRes.error || attRes.error}
+        loading={empRes.loading || attRes.loading}
+        onReload={() => {
+          void empRes.reload();
+          void attRes.reload();
+        }}
+        moduleLabel="Workforce & HR"
       />
 
-      <div className="border-b border-adx-border bg-adx-card">
-        <DataTable
-          rows={filtered}
-          columns={columns}
-          getRowId={(r) => r.id}
-          caption="Workforce units and capacity demonstration table"
-          selectedRowId={inspectorRecord?.id ?? null}
-          onRowClick={(r) => openInspector(toWorkforceInspector(r))}
-          viewState={viewState}
-          onRecoverError={() => setViewState("demo")}
-          onResetFilters={() => setQuery("")}
-        />
-      </div>
+      {isLive ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12">
+          <div className="divide-y divide-adx-border border-b border-adx-border bg-adx-bg lg:col-span-4 lg:border-b-0 lg:border-r">
+            <form onSubmit={createEmployee} className="space-y-2.5 p-5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-gold">
+                Add Employee / Crew Profile
+              </p>
+              <input
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+                minLength={2}
+                placeholder="Full Name"
+                className="w-full rounded-[3px] border border-adx-border bg-adx-card px-3 py-2 text-xs text-adx-primary"
+              />
+              <input
+                value={designation}
+                onChange={(e) => setDesignation(e.target.value)}
+                required
+                placeholder="Designation"
+                className="w-full rounded-[3px] border border-adx-border bg-adx-card px-3 py-2 text-xs text-adx-primary"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={empType}
+                  onChange={(e) =>
+                    setEmpType(e.target.value as "full_time" | "contract" | "site_crew")
+                  }
+                  className="rounded-[3px] border border-adx-border bg-adx-card px-2 py-2 text-xs text-adx-primary"
+                >
+                  <option value="full_time">Full Time</option>
+                  <option value="contract">Contract</option>
+                  <option value="site_crew">Site Crew</option>
+                </select>
+                <input
+                  value={shiftName}
+                  onChange={(e) => setShiftName(e.target.value)}
+                  className="rounded-[3px] border border-adx-border bg-adx-card px-2 py-2 text-xs text-adx-primary"
+                />
+              </div>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-[3px] bg-adx-gold px-3.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-black"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Staff Member
+              </button>
+            </form>
+
+            <form onSubmit={logAttendance} className="space-y-2.5 p-5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-secondary">
+                Log Today&apos;s Attendance
+              </p>
+              <select
+                value={attEmpId}
+                onChange={(e) => setAttEmpId(e.target.value)}
+                className="w-full rounded-[3px] border border-adx-border bg-adx-card px-2.5 py-2 text-xs text-adx-primary"
+              >
+                {(empRes.data ?? []).map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.employee_code} · {emp.full_name}
+                  </option>
+                ))}
+              </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={attStatus}
+                  onChange={(e) =>
+                    setAttStatus(
+                      e.target.value as "present" | "site_duty" | "half_day" | "on_leave" | "absent",
+                    )
+                  }
+                  className="rounded-[3px] border border-adx-border bg-adx-card px-2 py-2 text-xs text-adx-primary"
+                >
+                  <option value="present">Present (Workshop/HQ)</option>
+                  <option value="site_duty">Site Duty</option>
+                  <option value="half_day">Half Day</option>
+                  <option value="on_leave">On Leave</option>
+                  <option value="absent">Absent</option>
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  max="24"
+                  step="0.5"
+                  value={attHours}
+                  onChange={(e) => setAttHours(e.target.value)}
+                  className="rounded-[3px] border border-adx-border bg-adx-card px-2 py-2 font-mono text-xs text-adx-primary"
+                />
+              </div>
+              {errMsg && <p className="text-xs text-[#EF4444]">{errMsg}</p>}
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 rounded-[3px] border border-adx-gold/50 px-3 py-1.5 font-mono text-[10px] uppercase text-adx-gold"
+              >
+                Record Attendance
+              </button>
+            </form>
+          </div>
+
+          <div className="divide-y divide-adx-border lg:col-span-8">
+            <div>
+              <div className="border-b border-adx-border px-5 py-3">
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-secondary">
+                  Staff Roster ({(empRes.data ?? []).length})
+                </p>
+              </div>
+              <div className="divide-y divide-adx-border">
+                {(empRes.data ?? []).map((emp) => (
+                  <div key={emp.id} className="flex items-center justify-between gap-3 px-5 py-3">
+                    <div>
+                      <p className="font-mono text-xs font-semibold text-adx-gold">
+                        {emp.employee_code} · {emp.full_name}
+                      </p>
+                      <p className="text-xs text-adx-secondary">
+                        {emp.designation} · {emp.shift_name}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <StatusBadge status={emp.is_active ? "approved" : "on-hold"} label={emp.employment_type} />
+                      <p className="mt-1 font-mono text-[10px] text-adx-secondary">
+                        Leave bal: {emp.leave_balance_days}d
+                      </p>
+                    </div>
+                  </div>
+                ))}
+                {(empRes.data ?? []).length === 0 && (
+                  <p className="px-5 py-6 text-xs text-adx-secondary">No employee profiles created yet.</p>
+                )}
+              </div>
+            </div>
+
+            <div className="p-5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-widest text-adx-secondary">
+                Recent Attendance Logs ({(attRes.data ?? []).length})
+              </p>
+              <div className="mt-2 divide-y divide-adx-border border border-adx-border bg-adx-bg">
+                {(attRes.data ?? []).slice(0, 10).map((log) => (
+                  <div key={log.id} className="flex items-center justify-between px-4 py-2 text-xs">
+                    <span className="font-mono text-adx-primary">{log.log_date}</span>
+                    <span className="font-mono uppercase text-adx-gold">{log.check_in_status}</span>
+                    <span className="font-mono text-adx-secondary">{log.hours_worked} hrs</span>
+                  </div>
+                ))}
+                {(attRes.data ?? []).length === 0 && (
+                  <p className="px-4 py-3 text-xs text-adx-secondary">No attendance entries logged yet.</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <>
+          <DemoNotice />
+          <FilterToolbar
+            searchQuery={query}
+            onSearchChange={setQuery}
+            searchPlaceholder="Filter unit, supervisor, or code..."
+          />
+          <DataTable
+            rows={filteredDemo}
+            columns={columns}
+            getRowId={(r) => r.id}
+            selectedRowId={inspectorRecord?.id ?? null}
+            onRowClick={(r) => openInspector(toWorkforceInspector(r))}
+            viewState={viewState}
+            onRecoverError={() => setViewState("demo")}
+          />
+        </>
+      )}
     </div>
   );
 }

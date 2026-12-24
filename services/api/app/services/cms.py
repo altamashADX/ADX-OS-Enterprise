@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.cms import CmsInsight, CmsProject, CmsServiceOverride
 from app.models.organisation import Organisation
+from app.db.session import set_db_tenant_context
 from app.repositories.audit_log import AuditLogRepository
 from app.schemas.cms import (
     CmsInsightUpsertRequest,
@@ -36,6 +37,7 @@ class CmsService:
         ).scalar_one_or_none()
         if org is None:
             return []
+        await set_db_tenant_context(session, org.id)
         rows = (
             await session.execute(
                 select(CmsProject)
@@ -64,6 +66,7 @@ class CmsService:
         ).scalar_one_or_none()
         if org is None:
             return []
+        await set_db_tenant_context(session, org.id)
         rows = (
             await session.execute(
                 select(CmsInsight)

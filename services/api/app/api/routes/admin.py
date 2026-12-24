@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import secrets
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -16,18 +18,27 @@ from app.api.deps import (
     require_permissions,
 )
 from app.core.config import Settings, get_settings
-from app.db.session import get_db_session
+from app.db.session import get_db_session, set_db_tenant_context
+from app.models.platform_security import DomainOutboxEvent, WebhookEndpoint
+from app.repositories.audit_log import AuditLogRepository
 from app.schemas.admin import (
     AssignRoleRequest,
+    InviteMemberRequest,
+    InviteMemberResponse,
     MembershipAdminResponse,
     MembershipRoleAssignmentResponse,
     MembershipRoleRemovalResponse,
     MembershipStatusUpdateRequest,
+    OutboxDispatchResponse,
+    OutboxEventResponse,
     PermissionCatalogItem,
+    ResetLinkIssueResponse,
     RoleCreateRequest,
     RolePermissionsUpdateRequest,
     RoleResponse,
     RoleUpdateRequest,
+    WebhookCreateRequest,
+    WebhookResponse,
 )
 from app.schemas.audit import AuditLogItemResponse, AuditLogListResponse
 from app.services.audit_log import (
@@ -49,6 +60,8 @@ from app.services.rbac_governance import (
     GovernanceValidationError,
     RbacGovernanceService,
 )
+from app.services.shared_platform import OutboxService, SharedPlatformService, next_entity_code
+from app.services.user_recovery import UserRecoveryService
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -372,3 +385,228 @@ async def get_audit_log_detail(
         )
     except AuditLogServiceError as exc:
         raise _raise_http_for_audit_error(exc) from exc
+
+
+@router.post(
+    "/users/invite",
+    response_model=InviteMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+    summary="Invite or provision a staff member in active organisation with one-time activation link",
+)
+async def invite_member(
+    request: Request,
+    payload: InviteMemberRequest,
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.membership.manage")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> InviteMemberResponse:
+    try:
+        result = await UserRecoveryService.invite_member(
+            db,
+            authorized=authorized,
+            email=payload.email,
+            full_name=payload.full_name,
+            role_id=payload.role_id,
+            department_id=payload.department_id,
+            job_title=payload.job_title,
+            audit_ctx=_build_audit_context(request),
+            settings=settings,
+        )
+    except GovernanceError as exc:
+        raise _raise_http_for_governance_error(exc) from exc
+    return InviteMemberResponse(**result)  # type: ignore[arg-type]
+
+
+@router.post(
+    "/memberships/{membership_id}/reset-link",
+    response_model=ResetLinkIssueResponse,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+    summary="Generate an administrative one-time password reset or re-invite link for a staff member",
+)
+async def issue_membership_reset_link(
+    request: Request,
+    membership_id: uuid.UUID,
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.membership.manage")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ResetLinkIssueResponse:
+    try:
+        result = await UserRecoveryService.admin_issue_reset_token(
+            db,
+            authorized=authorized,
+            membership_id=membership_id,
+            audit_ctx=_build_audit_context(request),
+            settings=settings,
+        )
+    except GovernanceError as exc:
+        raise _raise_http_for_governance_error(exc) from exc
+    return ResetLinkIssueResponse(**result)  # type: ignore[arg-type]
+
+
+@router.get(
+    "/webhooks",
+    response_model=list[WebhookResponse],
+    summary="List configured HMAC-signed outbound webhooks for active organisation",
+)
+async def list_webhooks(
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.role.read")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[WebhookResponse]:
+    org_id = authorized.principal.organisation.id
+    await set_db_tenant_context(db, org_id)
+    rows = (
+        await db.execute(
+            select(WebhookEndpoint)
+            .where(WebhookEndpoint.organisation_id == org_id)
+            .order_by(WebhookEndpoint.created_at.desc())
+        )
+    ).scalars().all()
+    return [
+        WebhookResponse(
+            id=row.id,
+            code=row.code,
+            name=row.name,
+            target_url=row.target_url,
+            subscribed_events=list(row.subscribed_events),
+            is_active=row.is_active,
+            signing_secret_preview=f"whsec_...{row.signing_secret[-6:]}",
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
+@router.post(
+    "/webhooks",
+    response_model=WebhookResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+    summary="Register an outbound HMAC-SHA256 webhook endpoint for active organisation",
+)
+async def create_webhook(
+    request: Request,
+    payload: WebhookCreateRequest,
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.role.manage")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> WebhookResponse:
+    org_id = authorized.principal.organisation.id
+    await set_db_tenant_context(db, org_id)
+    target = payload.target_url.strip()
+    if not target.startswith(("https://", "http://")):
+        raise HTTPException(status_code=400, detail="Webhook URL must use http:// or https://.")
+    code = await next_entity_code(
+        db, model=WebhookEndpoint, code_col=WebhookEndpoint.code, org_id=org_id, prefix="WHK"
+    )
+    secret_val = payload.signing_secret.strip() if payload.signing_secret else f"whsec_{secrets.token_urlsafe(32)}"
+    events = [ev.strip() for ev in payload.subscribed_events if ev.strip()] or ["*"]
+    webhook = WebhookEndpoint(
+        organisation_id=org_id,
+        code=code,
+        name=payload.name.strip(),
+        target_url=target,
+        signing_secret=secret_val,
+        subscribed_events=events,
+        is_active=True,
+    )
+    db.add(webhook)
+    await db.flush()
+    audit_ctx = _build_audit_context(request)
+    await AuditLogRepository.record_event(
+        db,
+        organisation_id=org_id,
+        actor_type="user",
+        actor_membership_id=authorized.principal.membership.id,
+        action="admin.webhook.created",
+        entity_type="webhook_endpoint",
+        entity_id=str(webhook.id),
+        request_id=audit_ctx.request_id,
+        ip_address=audit_ctx.ip_address,
+        user_agent=audit_ctx.user_agent,
+        metadata={"code": webhook.code, "subscribed_events": events},
+    )
+    await db.commit()
+    await db.refresh(webhook)
+    return WebhookResponse(
+        id=webhook.id,
+        code=webhook.code,
+        name=webhook.name,
+        target_url=webhook.target_url,
+        subscribed_events=list(webhook.subscribed_events),
+        is_active=webhook.is_active,
+        signing_secret_preview=f"whsec_...{webhook.signing_secret[-6:]}",
+        created_at=webhook.created_at,
+    )
+
+
+@router.get(
+    "/outbox",
+    response_model=list[OutboxEventResponse],
+    summary="List recent transactional outbox domain events for active organisation",
+)
+async def list_outbox_events(
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.audit_log.read")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+    limit: int = Query(default=50, ge=1, le=200),
+) -> list[OutboxEventResponse]:
+    org_id = authorized.principal.organisation.id
+    await set_db_tenant_context(db, org_id)
+    rows = (
+        await db.execute(
+            select(DomainOutboxEvent)
+            .where(DomainOutboxEvent.organisation_id == org_id)
+            .order_by(DomainOutboxEvent.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    return [
+        OutboxEventResponse(
+            id=row.id,
+            event_type=row.event_type,
+            aggregate_type=row.aggregate_type,
+            aggregate_id=row.aggregate_id,
+            idempotency_key=row.idempotency_key,
+            status=row.status,
+            attempts=row.attempts,
+            max_attempts=row.max_attempts,
+            last_error=row.last_error,
+            delivered_at=row.delivered_at,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+
+
+@router.post(
+    "/outbox/dispatch",
+    response_model=OutboxDispatchResponse,
+    dependencies=[Depends(enforce_csrf_for_cookie_auth)],
+    summary="Manually dispatch pending outbox events for active organisation",
+)
+async def dispatch_outbox_events(
+    authorized: Annotated[
+        AuthorizedPrincipal,
+        Depends(require_permissions("administration.role.manage")),
+    ],
+    db: Annotated[AsyncSession, Depends(get_db_session)],
+) -> OutboxDispatchResponse:
+    org_id = authorized.principal.organisation.id
+    await set_db_tenant_context(db, org_id)
+    result = await OutboxService.dispatch_pending(db, organisation_id=org_id)
+    await db.commit()
+    return OutboxDispatchResponse(**result)

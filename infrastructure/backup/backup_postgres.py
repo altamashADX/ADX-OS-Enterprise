@@ -546,6 +546,7 @@ def _execute_pg_dump(config: BackupConfig, *, tmp_dir: Path, dump_path: Path) ->
             "--format=custom",
             "--no-owner",
             "--no-acl",
+            "--enable-row-security",
         ]
         proc = _run_pg_command_docker(tool_args, config=config, stdout_path=dump_path)
     else:
@@ -565,6 +566,7 @@ def _execute_pg_dump(config: BackupConfig, *, tmp_dir: Path, dump_path: Path) ->
             "--format=custom",
             "--no-owner",
             "--no-acl",
+            "--enable-row-security",
         ]
         proc = _run_pg_command_host(
             tool_args,

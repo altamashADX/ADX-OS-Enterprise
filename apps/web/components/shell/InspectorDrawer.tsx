@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import type { CSSProperties } from "react";
-import { ArrowLeft, ArrowUpRight, Lock, X } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, X } from "lucide-react";
 import { getModuleById } from "@/lib/modules";
 import { ModuleBadge } from "@/components/ui/ModuleBadge";
 import { StatusBadge } from "@/components/ui/StatusBadge";
@@ -157,38 +157,22 @@ export function InspectorDrawer() {
           )}
         </div>
 
-        {/* Future Backend Actions */}
+        {/* Contextual Actions & Deep Links */}
         <div className="border-t border-adx-border bg-adx-card px-5 py-3.5">
           <div className="mb-2 flex items-center justify-between">
             <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-adx-secondary">
-              Actions (Future Capability)
+              Workspace Actions
             </span>
-            <span className="inline-flex items-center gap-1 font-mono text-[9px] uppercase tracking-wider text-adx-secondary">
-              <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-              Backend Pending
+            <span className="font-mono text-[9px] uppercase tracking-wider text-adx-gold">
+              Module Routed
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {(inspectorRecord.futureActions ?? [
-              { id: "edit", label: "Edit Record" },
-              { id: "export", label: "Export PDF" },
-            ]).map((action) => (
-              <button
-                key={action.id}
-                type="button"
-                disabled
-                title={
-                  action.reason ??
-                  "Available once backend services are connected"
-                }
-                className="inline-flex h-8 cursor-not-allowed items-center gap-1.5 rounded-[3px] border border-adx-border bg-adx-muted/60 px-3 font-mono text-[10px] uppercase tracking-wider text-adx-secondary opacity-65"
-              >
-                <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                <span>{action.label}</span>
-              </button>
-            ))}
-          </div>
+          <p className="text-[11px] leading-relaxed text-adx-secondary">
+            {inspectorRecord.targetHref
+              ? "Inspect details above or open the dedicated module workspace below to execute persisted create, approval, and export operations."
+              : "Inspect details above across this operational record."}
+          </p>
         </div>
       </aside>
     </div>

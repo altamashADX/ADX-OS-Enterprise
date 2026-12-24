@@ -6,10 +6,15 @@ export type ModuleId =
   | "commercial"
   | "projects"
   | "procurement"
+  | "inventory"
+  | "production"
+  | "site-ops"
   | "workforce"
   | "finance"
+  | "tasks"
   | "government-tenders"
   | "documents"
+  | "analytics"
   | "ai-automations"
   | "administration"
   | "settings";
@@ -20,10 +25,15 @@ export type ModuleIconName =
   | "briefcase"
   | "folder-kanban"
   | "shopping-cart"
+  | "boxes"
+  | "factory"
+  | "hard-hat"
   | "user-check"
   | "landmark"
+  | "check-square"
   | "file-badge"
   | "files"
+  | "bar-chart-3"
   | "sparkles"
   | "shield"
   | "settings";
@@ -105,18 +115,51 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     color: "#F59E0B",
     icon: "shopping-cart",
     description:
-      "Supplier orders, material requisitions, vendor lead times, and purchase approvals.",
+      "Supplier database, material requisitions, comparative approvals, purchase orders, and GRN tracking.",
+  },
+  {
+    id: "inventory",
+    name: "Inventory & Store",
+    navLabel: "Inventory",
+    route: "/os/inventory",
+    group: "BUSINESS",
+    color: "#14B8A6",
+    icon: "boxes",
+    description:
+      "Material catalogue, SKUs, warehouse stock levels, reservations, issues, returns, and reorder alerts.",
+  },
+  {
+    id: "production",
+    name: "Production & CNC",
+    navLabel: "Production",
+    route: "/os/production",
+    group: "BUSINESS",
+    color: "#F97316",
+    icon: "factory",
+    description:
+      "Workshop job cards, CNC/LED/ACP/fabrication work orders, machine allocation, rework, scrap, and QC.",
+  },
+  {
+    id: "site-ops",
+    name: "Site Operations",
+    navLabel: "Site Ops",
+    route: "/os/site-ops",
+    group: "BUSINESS",
+    color: "#0EA5E9",
+    icon: "hard-hat",
+    description:
+      "Mobile-first site daily progress reports, attendance, safety checks, delays, and client sign-offs.",
   },
   {
     id: "workforce",
-    name: "Workforce",
+    name: "Workforce & HR",
     navLabel: "Workforce",
     route: "/os/workforce",
     group: "BUSINESS",
     color: "#EC4899",
     icon: "user-check",
     description:
-      "Team capacity, crew allocation, attendance tracking, and departmental roles.",
+      "Employee profiles, designations, shift rosters, attendance, leave requests, and skills.",
   },
   {
     id: "finance",
@@ -127,18 +170,29 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     color: "#10B981",
     icon: "landmark",
     description:
-      "Receivables, invoicing, payables, cash-flow tracking, and ledger reconciliation.",
+      "Invoices, proforma, advances, payables, settlement reconciliation, ageing, and Tally XML export.",
+  },
+  {
+    id: "tasks",
+    name: "Tasks & Approvals",
+    navLabel: "Tasks & Approvals",
+    route: "/os/tasks",
+    group: "BUSINESS",
+    color: "#D4AF37",
+    icon: "check-square",
+    description:
+      "Cross-module operational task tracker and human approval governance queue.",
   },
   {
     id: "government-tenders",
     name: "Government Tenders",
-    navLabel: "Government Tenders",
+    navLabel: "Tenders",
     route: "/os/tenders",
     group: "INTELLIGENCE",
     color: "#6366F1",
     icon: "file-badge",
     description:
-      "Public procurement bids, compliance checklists, tender deadlines, and submission tracking.",
+      "Public procurement bids, compliance checklists, EMD tracking, and submission locks.",
   },
   {
     id: "documents",
@@ -149,7 +203,18 @@ export const MODULE_REGISTRY: readonly ModuleDefinition[] = [
     color: "#94A3B8",
     icon: "files",
     description:
-      "Controlled company documentation, technical drawings, contracts, and policy records.",
+      "Controlled company documentation, technical drawings, contracts, SHA-256 verification, and expiry.",
+  },
+  {
+    id: "analytics",
+    name: "Business Intelligence",
+    navLabel: "BI Analytics",
+    route: "/os/analytics",
+    group: "INTELLIGENCE",
+    color: "#22C55E",
+    icon: "bar-chart-3",
+    description:
+      "Conversion rates, project profitability, inventory valuation, ageing, and CSV/PDF reporting.",
   },
   {
     id: "ai-automations",

@@ -19,6 +19,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.db.session import set_db_tenant_context
 from app.models.enquiry import Enquiry
 from app.models.organisation import Organisation
 from app.models.user import OrganisationMembership
@@ -217,6 +218,8 @@ class EnquiryService:
             raise EnquiryConfigError(
                 "Enquiry intake target organisation is not initialised."
             )
+
+        await set_db_tenant_context(session, org.id)
 
         att_name: str | None = None
         att_type: str | None = None

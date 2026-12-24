@@ -27,6 +27,16 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 _BACKUP_DIR = _REPO_ROOT / "infrastructure" / "backup"
 _ROLE_SQL_PATH = _BACKUP_DIR / "postgres-backup-role.sql"
 
+
+def _expected_alembic_head() -> str:
+    from alembic.config import Config as AlembicConfig
+    from alembic.script import ScriptDirectory
+
+    cfg = AlembicConfig(str(_REPO_ROOT / "services" / "api" / "alembic.ini"))
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    assert head is not None
+    return head
+
 if str(_BACKUP_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKUP_DIR))
 
@@ -286,7 +296,7 @@ def test_backup_role_sql_static_and_live_least_privilege_and_future_tables(
         sql="SELECT version_num FROM public.alembic_version;",
     )
     assert rev_check.returncode == 0
-    assert rev_check.stdout.strip() == "004"
+    assert rev_check.stdout.strip() == _expected_alembic_head()
 
     # 3. Backup role cannot INSERT, UPDATE, DELETE, TRUNCATE, or CREATE TABLE
     for denied_sql in (
@@ -495,7 +505,7 @@ def test_encrypted_backup_end_to_end_checksum_manifest_and_env_isolation(
     assert result.encrypted_path.is_file()
     assert result.checksum_path.is_file()
     assert result.manifest_path.is_file()
-    assert result.alembic_revision == "004"
+    assert result.alembic_revision == _expected_alembic_head()
     assert result.plaintext_bytes > 0
     assert result.encrypted_bytes > 0
 
@@ -561,7 +571,7 @@ def test_encrypted_backup_end_to_end_checksum_manifest_and_env_isolation(
         "retention_unit": "weeks",
         "retention_days_approx": 84,
     }
-    assert manifest["alembic_revision"] == "004"
+    assert manifest["alembic_revision"] == _expected_alembic_head()
     assert manifest["backup_role"] == "adx_os_backup"
 
     all_logs = "\n".join(rec.message for rec in caplog.records)

@@ -117,3 +117,72 @@ class MembershipStatusUpdateRequest(BaseModel):
 
     status: Literal["active", "suspended", "revoked"]
     reason: str | None = Field(default=None, max_length=500)
+
+
+class InviteMemberRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=5, max_length=320)
+    full_name: str = Field(min_length=2, max_length=160)
+    role_id: uuid.UUID
+    department_id: uuid.UUID | None = None
+    job_title: str | None = Field(default=None, max_length=120)
+
+
+class InviteMemberResponse(BaseModel):
+    membership_id: uuid.UUID
+    user_id: uuid.UUID
+    email: str
+    full_name: str
+    role_code: str
+    status: str
+    activation_path: str
+    expires_at: datetime
+    email_dispatched: bool
+
+
+class ResetLinkIssueResponse(BaseModel):
+    membership_id: uuid.UUID
+    email: str
+    recovery_path: str
+    expires_at: datetime
+
+
+class WebhookCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=2, max_length=160)
+    target_url: str = Field(min_length=8, max_length=500)
+    subscribed_events: list[str] = Field(default_factory=lambda: ["*"])
+    signing_secret: str | None = Field(default=None, min_length=16, max_length=160)
+
+
+class WebhookResponse(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    target_url: str
+    subscribed_events: list[str]
+    is_active: bool
+    signing_secret_preview: str
+    created_at: datetime
+
+
+class OutboxEventResponse(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    aggregate_type: str
+    aggregate_id: str
+    idempotency_key: str
+    status: str
+    attempts: int
+    max_attempts: int
+    last_error: str | None
+    delivered_at: datetime | None
+    created_at: datetime
+
+
+class OutboxDispatchResponse(BaseModel):
+    delivered: int
+    retried: int
+    dead_lettered: int

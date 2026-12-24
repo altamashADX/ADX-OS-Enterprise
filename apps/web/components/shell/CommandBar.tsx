@@ -1,10 +1,11 @@
 "use client";
 
+import { useEffect, useState, type CSSProperties } from "react";
 import Link from "next/link";
-import type { CSSProperties } from "react";
-import { usePathname } from "next/navigation";
-import { ArrowLeft, Menu, PanelLeft, Search } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { ArrowLeft, Bell, LogOut, Menu, PanelLeft, Search } from "lucide-react";
 import { getModuleByRoute } from "@/lib/modules";
+import { osApiFetch } from "@/lib/os-client";
 import {
   BRAND_TOKENS,
   KEYBOARD_SHORTCUTS,
@@ -25,8 +26,55 @@ const VIEW_STATE_OPTIONS: readonly {
 
 export function CommandBar() {
   const pathname = usePathname();
+  const router = useRouter();
   const activeModule = getModuleByRoute(pathname);
   const style = { "--module-color": activeModule.color } as CSSProperties;
+  const [authUser, setAuthUser] = useState<{
+    fullName: string;
+    orgCode: string;
+    orgName: string;
+  } | null>(null);
+  const [unreadNotes, setUnreadNotes] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const res = await osApiFetch("auth/context");
+        if (!active) return;
+        if (!res.ok) {
+          setAuthUser(null);
+          return;
+        }
+        const data = (await res.json()) as {
+          user?: { full_name?: string };
+          organisation?: { code?: string; name?: string };
+        };
+        if (!active) return;
+        setAuthUser({
+          fullName: data.user?.full_name || "Operator",
+          orgCode: data.organisation?.code || "ADG",
+          orgName: data.organisation?.name || BRAND_TOKENS.organisation,
+        });
+        const nRes = await osApiFetch("notifications");
+        if (active && nRes.ok) {
+          const notes = (await nRes.json()) as { is_read: boolean }[];
+          setUnreadNotes(notes.filter((n) => !n.is_read).length);
+        }
+      } catch {
+        if (active) setAuthUser(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  const handleLogout = async () => {
+    await osApiFetch("auth/logout", { method: "POST" }).catch(() => null);
+    setAuthUser(null);
+    router.push("/os/login");
+  };
 
   const {
     viewState,
@@ -152,17 +200,49 @@ export function CommandBar() {
 
         <ThemeSwitcher compact />
 
-        <div
-          className="hidden h-8 items-center gap-2 border-l border-adx-border pl-2.5 sm:inline-flex"
-          title={`${BRAND_TOKENS.organisation} · ${BRAND_TOKENS.fullBrand}`}
-        >
-          <span className="flex h-6 w-6 items-center justify-center rounded-[2px] border border-adx-border bg-adx-muted font-mono text-[10px] font-bold tracking-wider text-adx-gold">
-            AD
-          </span>
-          <span className="hidden text-[11px] font-medium text-adx-secondary 2xl:inline">
-            {BRAND_TOKENS.organisation}
-          </span>
-        </div>
+        {authUser ? (
+          <div className="flex items-center gap-2 border-l border-adx-border pl-2.5">
+            <Link
+              href="/os/tasks"
+              aria-label={`Notifications (${unreadNotes} unread)`}
+              className="relative inline-flex h-8 w-8 items-center justify-center rounded-[3px] border border-adx-border bg-adx-bg text-adx-secondary hover:border-adx-gold/50 hover:text-adx-gold"
+            >
+              <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+              {unreadNotes > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-adx-gold px-1 font-mono text-[9px] font-bold text-[#0D0D0D]">
+                  {unreadNotes}
+                </span>
+              )}
+            </Link>
+            <div
+              className="hidden items-center gap-2 sm:inline-flex"
+              title={`${authUser.fullName} · ${authUser.orgName}`}
+            >
+              <span className="flex h-6 items-center justify-center rounded-[2px] border border-adx-gold/40 bg-adx-muted px-1.5 font-mono text-[10px] font-bold tracking-wider text-adx-gold">
+                {authUser.orgCode}
+              </span>
+              <span className="hidden text-[11px] font-medium text-adx-primary 2xl:inline">
+                {authUser.fullName}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Sign out"
+              aria-label="Sign out"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-[3px] border border-adx-border bg-adx-bg text-adx-secondary hover:border-[#EF4444]/50 hover:text-[#EF4444]"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <Link
+            href="/os/login"
+            className="inline-flex h-8 items-center rounded-[3px] border border-adx-gold/50 bg-adx-muted px-2.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-adx-gold hover:bg-adx-gold hover:text-[#0D0D0D]"
+          >
+            Sign In
+          </Link>
+        )}
       </div>
     </header>
   );

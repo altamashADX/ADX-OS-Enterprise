@@ -91,6 +91,16 @@ class Settings(BaseSettings):
     ENQUIRY_NOTIFICATION_FROM: str | None = None
     ENQUIRY_NOTIFICATION_TO: str | None = None
 
+    # Storage, integrations, and optional AI configuration
+    DOCUMENTS_UPLOAD_DIR: str = "storage/documents"
+    TALLY_ENDPOINT_URL: str | None = None
+    ZOHO_CLIENT_ID: str | None = None
+    CLICKUP_TEAM_ID: str | None = None
+    WHATSAPP_PHONE_NUMBER_ID: str | None = None
+    STORAGE_S3_BUCKET: str | None = None
+    AI_PROVIDER_API_KEY: str | None = None
+    AI_PROVIDER_MODEL: str = "adx-deterministic-v1"
+
     @field_validator(
         "DATABASE_URL",
         "JWT_SECRET_KEY",
@@ -101,6 +111,12 @@ class Settings(BaseSettings):
         "SMTP_PASSWORD",
         "ENQUIRY_NOTIFICATION_FROM",
         "ENQUIRY_NOTIFICATION_TO",
+        "TALLY_ENDPOINT_URL",
+        "ZOHO_CLIENT_ID",
+        "CLICKUP_TEAM_ID",
+        "WHATSAPP_PHONE_NUMBER_ID",
+        "STORAGE_S3_BUCKET",
+        "AI_PROVIDER_API_KEY",
         mode="before",
     )
     @classmethod

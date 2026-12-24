@@ -104,6 +104,37 @@ export function LiveEnquiriesPanel() {
     }
   };
 
+  const [convertingId, setConvertingId] = useState<string | null>(null);
+  const [convertedMsg, setConvertedMsg] = useState<string | null>(null);
+
+  const convertLead = async (id: string, refCode: string) => {
+    setConvertingId(id);
+    setConvertedMsg(null);
+    try {
+      const res = await osApiFetch(`crm/enquiries/${id}/convert`, {
+        method: "POST",
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        detail?: string;
+      };
+      if (!res.ok) {
+        setError(body.detail || "Unable to convert enquiry.");
+      } else {
+        setItems((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, status: "qualified" } : item,
+          ),
+        );
+        setConvertedMsg(
+          `Converted ${refCode} into Opportunity ${body.code || ""} & Customer Account.`,
+        );
+      }
+    } finally {
+      setConvertingId(null);
+    }
+  };
+
   return (
     <section className="border-b border-adx-border bg-adx-card px-4 py-4 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -151,65 +182,85 @@ export function LiveEnquiriesPanel() {
           No live website enquiries recorded yet.
         </p>
       ) : (
-        <div className="mt-4 overflow-x-auto border border-adx-border">
-          <table className="w-full min-w-[720px] border-collapse text-left text-xs">
-            <thead className="border-b border-adx-border bg-adx-muted font-mono text-[10px] uppercase tracking-wider text-adx-secondary">
-              <tr>
-                <th className="px-3 py-2">Reference</th>
-                <th className="px-3 py-2">Contact</th>
-                <th className="px-3 py-2">Service &amp; Location</th>
-                <th className="px-3 py-2">Source</th>
-                <th className="px-3 py-2">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-adx-border">
-              {items.map((item) => (
-                <tr key={item.id}>
-                  <td className="px-3 py-2 font-mono text-adx-gold">
-                    {item.reference_code}
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="font-semibold text-adx-primary">
-                      {item.name}
-                    </div>
-                    <div className="font-mono text-[11px] text-adx-secondary">
-                      {item.phone}
-                      {item.company ? ` · ${item.company}` : ""}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="text-adx-primary">
-                      {item.service_required}
-                    </div>
-                    <div className="text-[11px] text-adx-secondary">
-                      {item.project_location}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-adx-secondary">
-                    {item.utm_source || "direct"}
-                    {item.utm_campaign ? ` / ${item.utm_campaign}` : ""}
-                  </td>
-                  <td className="px-3 py-2">
-                    <select
-                      aria-label={`Status for ${item.reference_code}`}
-                      value={item.status}
-                      onChange={(e) =>
-                        void updateStatus(item.id, e.target.value)
-                      }
-                      className="rounded-[2px] border border-adx-border bg-adx-bg px-2 py-1 font-mono text-[11px] text-adx-primary"
-                    >
-                      {STATUS_OPTIONS.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
+        <>
+          {convertedMsg && (
+            <p className="mt-3 border border-[#10B981]/40 bg-[#10B981]/10 px-3 py-2 font-mono text-xs text-[#10B981]">
+              {convertedMsg}
+            </p>
+          )}
+          <div className="mt-4 overflow-x-auto border border-adx-border">
+            <table className="w-full min-w-[760px] border-collapse text-left text-xs">
+              <thead className="border-b border-adx-border bg-adx-muted font-mono text-[10px] uppercase tracking-wider text-adx-secondary">
+                <tr>
+                  <th className="px-3 py-2">Reference</th>
+                  <th className="px-3 py-2">Contact</th>
+                  <th className="px-3 py-2">Service &amp; Location</th>
+                  <th className="px-3 py-2">Source</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2 text-right">Workflow</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-adx-border">
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td className="px-3 py-2 font-mono text-adx-gold">
+                      {item.reference_code}
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="font-semibold text-adx-primary">
+                        {item.name}
+                      </div>
+                      <div className="font-mono text-[11px] text-adx-secondary">
+                        {item.phone}
+                        {item.company ? ` · ${item.company}` : ""}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="text-adx-primary">
+                        {item.service_required}
+                      </div>
+                      <div className="text-[11px] text-adx-secondary">
+                        {item.project_location}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-adx-secondary">
+                      {item.utm_source || "direct"}
+                      {item.utm_campaign ? ` / ${item.utm_campaign}` : ""}
+                    </td>
+                    <td className="px-3 py-2">
+                      <select
+                        aria-label={`Status for ${item.reference_code}`}
+                        value={item.status}
+                        onChange={(e) =>
+                          void updateStatus(item.id, e.target.value)
+                        }
+                        className="rounded-[2px] border border-adx-border bg-adx-bg px-2 py-1 font-mono text-[11px] text-adx-primary"
+                      >
+                        {STATUS_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        disabled={convertingId === item.id}
+                        onClick={() =>
+                          void convertLead(item.id, item.reference_code)
+                        }
+                        className="rounded-[2px] border border-adx-gold/50 bg-adx-muted px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-adx-gold hover:bg-adx-gold hover:text-[#0D0D0D] disabled:opacity-50"
+                      >
+                        {convertingId === item.id ? "Converting..." : "Convert -> Opp"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </section>
   );
